@@ -78,6 +78,26 @@ export async function upsertLiveSource(input: {
   return toSource(source);
 }
 
+/**
+ * Turn every configured source on. Nothing else about a source changes: not
+ * its URL, its config or its priority. Returns the ones that were off.
+ */
+export async function enableAllLiveSources(): Promise<{ total: number; enabled: string[] }> {
+  const now = Date.now();
+  const result = await mutateState((doc) => {
+    const enabled: string[] = [];
+    for (const source of doc.sources) {
+      if (source.enabled) continue;
+      source.enabled = true;
+      source.updatedAt = now;
+      enabled.push(source.name);
+    }
+    return { total: doc.sources.length, enabled };
+  });
+  if (result.enabled.length > 0) invalidateChannelCache();
+  return result;
+}
+
 export async function deleteLiveSource(id: string): Promise<void> {
   await mutateState((doc) => {
     doc.sources = doc.sources.filter((source) => source.id !== id);
@@ -138,7 +158,9 @@ async function loadChannels(source: LiveSource): Promise<Channel[]> {
       if (!catalogId) throw new UpstreamError("El addon de vivo necesita catalogId", 400);
       const manifest = await getManifest(source.url);
       const catalog = manifest.catalogs?.find((item) => item.id === catalogId);
-      const type = source.config.catalogType ?? catalog?.type ?? "sports";
+      // The manifest knows its own catalog type; the saved one is only a
+      // fallback: a wrong saved type made a working catalog come back empty.
+      const type = catalog?.type ?? source.config.catalogType ?? "sports";
       const addonRef = { id: source.id, name: source.name, url: source.url, kind: "live" as const };
       const metas = await getCatalog(addonRef, type, catalogId);
       channels = metas.slice(0, 300).map((meta: AddonMetaPreview) => ({
