@@ -1,5 +1,6 @@
 import fs from "node:fs/promises";
 import { getSession } from "@/lib/auth";
+import { assertSafeUrl, UpstreamError } from "@/lib/http";
 import { sanitizeHeaders, verifyStreamToken } from "@/lib/stream-token";
 import {
   ensureRelay,
@@ -22,7 +23,7 @@ export async function GET(
   context: { params: Promise<{ token: string; file?: string[] }> },
 ): Promise<Response> {
   const { token, file } = await context.params;
-  const payload = verifyStreamToken(token);
+  const payload = verifyStreamToken(token, "relay");
   if (!payload || payload.k !== "live") {
     return Response.json({ error: "Token inválido" }, { status: 401 });
   }
@@ -51,6 +52,14 @@ export async function GET(
   const height = relayHeight(payload.d);
   const headers = sanitizeHeaders(payload.h) ?? {};
   if (payload.r) headers.referer = payload.r;
+  // ffmpeg opens this URL itself, outside fetchUpstream, so it needs the same
+  // private-network check the proxy applies.
+  try {
+    await assertSafeUrl(payload.u);
+  } catch (error) {
+    const status = error instanceof UpstreamError ? error.status : 400;
+    return Response.json({ error: "Origen no permitido" }, { status });
+  }
   const key = relayKey(payload.u, headers, height);
   const started = ensureRelay({ key, url: payload.u, height, headers });
   if (!started.ok) {

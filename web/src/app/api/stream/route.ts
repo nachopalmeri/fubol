@@ -65,7 +65,7 @@ async function resolveAddonTarget(
 
 export async function GET(request: Request): Promise<Response> {
   const token = new URL(request.url).searchParams.get("t");
-  const payload = verifyStreamToken(token);
+  const payload = verifyStreamToken(token, "stream");
   if (!payload) {
     return Response.json({ error: "Token inválido" }, { status: 401 });
   }

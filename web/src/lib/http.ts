@@ -41,6 +41,14 @@ function ipv6IsPrivate(ip: string): boolean {
   if (normalized.startsWith("ff")) return true;
   const mapped = normalized.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
   if (mapped?.[1]) return ipv4IsPrivate(mapped[1]);
+  // The URL parser rewrites [::ffff:127.0.0.1] as ::ffff:7f00:1, and NAT64
+  // (64:ff9b::/96) embeds an IPv4 the same way. Both must be judged as IPv4.
+  const hex = normalized.match(/^(?:::ffff:|64:ff9b::)([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+  if (hex?.[1] && hex[2]) {
+    const high = parseInt(hex[1], 16);
+    const low = parseInt(hex[2], 16);
+    return ipv4IsPrivate(`${high >> 8}.${high & 255}.${low >> 8}.${low & 255}`);
+  }
   return false;
 }
 

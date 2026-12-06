@@ -244,7 +244,7 @@ function rejectionNote(probes: ProbeResult[]): string {
     return `La fuente devolvió ${probes.length} entrada(s) que no son video reproducible: es agenda, no señal`;
   }
   if (dead > 0) {
-    return `${dead} de ${probes.length} fuente(s) no respondieron. Puede ser momentáneo: probá "Reanalizar"`;
+    return `${dead} de ${probes.length} fuente(s) no respondieron. Puede ser momentáneo: probá de nuevo en unos segundos`;
   }
   return `Se descartaron ${probes.length} fuente(s) por no ser video válido`;
 }
