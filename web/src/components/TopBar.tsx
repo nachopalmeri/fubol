@@ -70,7 +70,7 @@ export default function TopBar({ isAdmin, label }: { isAdmin: boolean; label: st
           <span className="brand-mark">
             <IconBall size={19} />
           </span>
-          <span className="brand-word">FUBOL</span>
+          <span className="brand-word">Fubol</span>
         </Link>
 
         <nav className="nav" aria-label="Principal">

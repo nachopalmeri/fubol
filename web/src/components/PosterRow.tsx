@@ -10,7 +10,7 @@ export function PosterCard({ meta }: { meta: AddonMetaPreview }) {
       : `/series/${encodeURIComponent(meta.id)}`
     : `/movie/${encodeURIComponent(meta.id)}`;
   return (
-    <Link href={href} className="poster-card">
+    <Link href={href} className="poster-card" data-backdrop={meta.background || meta.poster || undefined}>
       <div className="poster-art">
         {meta.poster ? (
           <img src={meta.poster} alt="" loading="lazy" referrerPolicy="no-referrer" />

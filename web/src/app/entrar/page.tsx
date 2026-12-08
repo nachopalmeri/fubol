@@ -32,7 +32,7 @@ export default async function LoginPage({
             <span className="brand-mark">
               <IconBall size={21} />
             </span>
-            <span className="brand-word">FUBOL</span>
+            <span className="brand-word">Fubol</span>
           </Link>
           <h1>El fútbol de casa, en un solo link.</h1>
           <p>

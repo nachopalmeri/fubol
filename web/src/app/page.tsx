@@ -1,10 +1,10 @@
 import { Suspense } from "react";
 import Link from "next/link";
-import FixtureCard, { TeamBadge } from "@/components/FixtureCard";
+import AmbientBackdrop from "@/components/AmbientBackdrop";
+import FixtureCard from "@/components/FixtureCard";
 import HeroCarousel from "@/components/HeroCarousel";
 import KickoffCountdown from "@/components/KickoffCountdown";
 import PosterRow from "@/components/PosterRow";
-import Rail from "@/components/Rail";
 import SearchShortcut from "@/components/SearchShortcut";
 import { requirePageSession } from "@/lib/auth";
 import {
@@ -54,22 +54,21 @@ export default async function HomePage() {
     : Promise.resolve([]);
   const agenda: Promise<Agenda> = canLive ? loadAgenda() : Promise.resolve(EMPTY_AGENDA);
 
+  // "Para ver hoy": the feature and the two personal lists share the first
+  // screen, so resuming or jumping into a live match never needs a scroll.
   return (
     <>
       <SearchShortcut />
-      <Suspense fallback={<section className="home-hero" aria-busy="true" />}>
-        <Hero rows={rows} />
-      </Suspense>
       <main className="shell home-shell">
-        <Suspense fallback={null}>
-          <ContinueWatching scope={scope} />
-        </Suspense>
-
-        {canLive && (
-          <Suspense fallback={null}>
-            <NextMatch agenda={agenda} />
+        <section className="home-today" aria-labelledby="today-title">
+          <h1 id="today-title">Para ver hoy</h1>
+          <Suspense fallback={<div className="home-hero" aria-busy="true" />}>
+            <Hero rows={rows} />
           </Suspense>
-        )}
+          <Suspense fallback={null}>
+            <TodaySide scope={scope} agenda={agenda} canLive={canLive} />
+          </Suspense>
+        </section>
 
         <Suspense fallback={<div className="rows-skeleton" aria-hidden="true" />}>
           <Catalogue rows={rows} session={session} canVod={canVod} />
@@ -116,113 +115,101 @@ function heroFrom(rows: HomeRows) {
 }
 
 async function Hero({ rows }: { rows: Promise<HomeRows> }) {
-  return <HeroCarousel items={heroFrom(await rows)} />;
-}
-
-async function ContinueWatching({ scope }: { scope: string }) {
-  // Where this viewer stopped, on any device. A title opened and abandoned at
-  // second zero is not "continue watching"; neither is one already finished.
-  const continueWatching = (await listProgress(scope).catch(() => []))
-    .filter((item) => item.position > 0)
-    .filter((item) => item.duration <= 0 || item.position / item.duration < 0.97)
-    .slice(0, 14);
-  if (continueWatching.length === 0) return null;
+  const items = heroFrom(await rows);
+  if (items.length === 0) return null;
   return (
-      <section className="row-section" aria-label="Seguir viendo">
-        <div className="section-head">
-          <div>
-            <h2>Seguir viendo</h2>
-            <p>Donde lo dejaste. Se guarda en el servidor, así que sigue igual en el otro aparato.</p>
-          </div>
-        </div>
-        <Rail label="Seguir viendo">
-          {continueWatching.map((item) => {
-            const href =
-              item.type === "series"
-                ? `/watch/series/${encodeURIComponent(item.id)}${item.episode ? `?ep=${encodeURIComponent(item.episode)}` : ""}`
-                : `/movie/${encodeURIComponent(item.id)}`;
-            const percent = item.duration > 0 ? Math.min(100, Math.round((item.position / item.duration) * 100)) : 0;
-            return (
-              <Link key={`${item.type}:${item.id}:${item.episode ?? ""}`} href={href} className="poster-card">
-                <div className="poster-art">
-                  {item.poster ? (
-                    <img src={item.poster} alt="" loading="lazy" referrerPolicy="no-referrer" />
-                  ) : (
-                    <span className="poster-fallback" aria-hidden="true">
-                      <span>{item.type === "series" ? "SERIE" : "PELÍCULA"}</span>
-                      {item.name}
-                    </span>
-                  )}
-                  <span className="poster-play" aria-hidden="true"><IconPlay size={18} /></span>
-                  <span className="poster-progress" style={{ width: `${percent}%` }} />
-                </div>
-                <div className="poster-copy">
-                  <strong>{item.name}</strong>
-                  <span>
-                    {Math.floor(item.position / 60)} min · {percent}% visto
-                  </span>
-                </div>
-              </Link>
-            );
-          })}
-        </Rail>
-      </section>
+    <>
+      <AmbientBackdrop initial={items[0]?.backdrop || items[0]?.poster} />
+      <HeroCarousel items={items} />
+    </>
   );
 }
 
-async function NextMatch({ agenda }: { agenda: Promise<Agenda> }) {
-  const { today, channels } = await agenda;
-  // The next match with a configured channel is what a family link is opened
-  // for, so it gets a band of its own instead of an empty welcome panel.
-  const nextMatch = today
+async function TodaySide({ scope, agenda, canLive }: { scope: string; agenda: Promise<Agenda>; canLive: boolean }) {
+  // Where this viewer stopped, on any device. A title opened and abandoned at
+  // second zero is not "continue watching"; neither is one already finished.
+  const resume = (await listProgress(scope).catch(() => []))
+    .filter((item) => item.position > 0)
+    .filter((item) => item.duration <= 0 || item.position / item.duration < 0.97)
+    .slice(0, 4);
+  // A match is listed only when a configured channel carries it: the row is a
+  // door into the player, not a schedule (the agenda lives further down).
+  const { today, channels } = canLive ? await agenda : EMPTY_AGENDA;
+  const live = today
     .map((fixture) => matchFixtureChannels(fixture, channels))
-    .find((match) => match.channels.length > 0);
-  if (!nextMatch) return null;
+    .filter((match) => match.channels.length > 0)
+    .slice(0, 2);
+  if (resume.length === 0 && live.length === 0) return null;
+
   return (
-      <section className="home-match" aria-labelledby="match-title">
-        <div className="home-match-copy">
-          <span className="eyebrow">
-            {nextMatch.fixture.status === "live" ? (
-              <>
-                <i className="live-dot" /> Se está jugando
-              </>
-            ) : (
-              <>Próximo partido con señal</>
-            )}
-          </span>
-          <h1 id="match-title">
-            {nextMatch.fixture.home} <span className="home-match-vs">vs</span> {nextMatch.fixture.away}
-          </h1>
-          <p>
-            {nextMatch.fixture.league} · {formatKickoffTime(nextMatch.fixture.kickoff)} h
-            {" · "}
-            <KickoffCountdown kickoff={nextMatch.fixture.kickoff} />
-            {nextMatch.inferred ? " · señal probable" : ""}
-          </p>
-          <div className="home-feature-actions">
-            {nextMatch.channels.slice(0, 2).map((channel) => (
-              <Link key={channel.id} className="btn btn-primary" href={`/watch/live/${channel.id}`}>
-                <IconPlay size={16} /> {channel.name.length > 24 ? `${channel.name.slice(0, 23)}…` : channel.name}
-              </Link>
-            ))}
-            <Link className="btn btn-ghost" href="/live">
-              Ver toda la agenda <IconArrowRight size={15} />
-            </Link>
-          </div>
-        </div>
-        <div className="home-match-side">
-          <div className="home-match-badges" aria-hidden="true">
-            <TeamBadge name={nextMatch.fixture.home} size="lg" />
-            <span className="home-match-vs-label">vs</span>
-            <TeamBadge name={nextMatch.fixture.away} size="lg" />
-          </div>
-          <time dateTime={new Date(nextMatch.fixture.kickoff).toISOString()}>
-            <strong>{formatKickoffTime(nextMatch.fixture.kickoff)}</strong>
-            <span>hora argentina</span>
-          </time>
-        </div>
-      </section>
-    
+    <div className="today-side">
+      {resume.length > 0 && (
+        <section aria-labelledby="resume-title">
+          <h2 id="resume-title">Seguir viendo</h2>
+          <ul className="today-list">
+            {resume.map((item) => {
+              const href =
+                item.type === "series"
+                  ? `/watch/series/${encodeURIComponent(item.id)}${item.episode ? `?ep=${encodeURIComponent(item.episode)}` : ""}`
+                  : `/movie/${encodeURIComponent(item.id)}`;
+              const percent = item.duration > 0 ? Math.min(100, Math.round((item.position / item.duration) * 100)) : 0;
+              const left = item.duration > 0 ? Math.max(1, Math.round((item.duration - item.position) / 60)) : 0;
+              return (
+                <li key={`${item.type}:${item.id}:${item.episode ?? ""}`}>
+                  <Link href={href} className="today-item" data-backdrop={item.poster || undefined}>
+                    <span className="today-thumb">
+                      {item.poster ? <img src={item.poster} alt="" loading="lazy" referrerPolicy="no-referrer" /> : null}
+                    </span>
+                    <span className="today-copy">
+                      <strong>{item.name}</strong>
+                      <span>
+                        {item.type === "series" ? "Serie" : "Película"}
+                        {left > 0 ? ` · quedan ${left} min` : ` · ${Math.floor(item.position / 60)} min vistos`}
+                      </span>
+                      <span className="today-progress" aria-label={`${percent}% visto`}>
+                        <i style={{ width: `${percent}%` }} />
+                      </span>
+                    </span>
+                    <IconPlay size={18} />
+                  </Link>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
+      {live.length > 0 && (
+        <section aria-labelledby="live-title">
+          <h2 id="live-title">En vivo ahora</h2>
+          <ul className="today-list">
+            {live.map((match) => {
+              const channel = match.channels[0];
+              if (!channel) return null;
+              const playing = match.fixture.status === "live";
+              return (
+                <li key={match.fixture.id}>
+                  <Link href={`/watch/live/${channel.id}`} className="today-item">
+                    <span className="today-thumb today-thumb-live">
+                      {playing ? <span className="live-tag">EN VIVO</span> : <span className="today-time">{formatKickoffTime(match.fixture.kickoff)}</span>}
+                    </span>
+                    <span className="today-copy">
+                      <strong>{match.fixture.home} vs {match.fixture.away}</strong>
+                      <span>
+                        {playing ? "Se está jugando" : <>Empieza <KickoffCountdown kickoff={match.fixture.kickoff} /></>}
+                        {match.fixture.league ? ` · ${match.fixture.league}` : ""}
+                        {match.inferred ? " · señal probable" : ""}
+                      </span>
+                    </span>
+                    <IconPlay size={18} />
+                  </Link>
+                </li>
+              );
+            })}
+          </ul>
+          <Link className="today-more" href="/live">Todos los canales <IconArrowRight size={14} /></Link>
+        </section>
+      )}
+    </div>
   );
 }
 
@@ -234,8 +221,7 @@ async function Catalogue({ rows, session, canVod }: { rows: Promise<HomeRows>; s
       {empty ? (
           <section className="home-empty" aria-labelledby="home-title">
             <div className="home-empty-copy">
-              <span className="eyebrow"><IconFilm size={15} /> Tu espacio familiar</span>
-              <h1 id="home-title">{canVod ? "Una biblioteca compartida, lista para explorar." : "Tu acceso familiar en vivo."}</h1>
+              <h2 id="home-title">{canVod ? "Una biblioteca compartida, lista para explorar." : "Tu acceso familiar en vivo."}</h2>
               <p>{canVod ? "No hay títulos con una fuente de reproducción verificada ahora. Cuando se configure una fuente compatible, acá aparecerán películas y series disponibles." : "Este link tiene acceso a los canales y la agenda. La disponibilidad depende de las fuentes configuradas."}</p>
               <div className="home-feature-actions">
                 {session.role === "admin" ? <Link className="btn btn-primary" href="/admin"><IconSettings size={16} /> Revisar configuración</Link> : null}
@@ -256,7 +242,7 @@ async function AgendaSection({ agenda }: { agenda: Promise<Agenda> }) {
   return (
     <section className="section agenda-section" aria-labelledby="agenda-title">
       <div className="section-head">
-        <div><span className="eyebrow">Agenda · no es una señal</span><h2 id="agenda-title">Fútbol próximo</h2><p>Partidos programados. Si el calendario no informa el canal, se sugiere una señal argentina y se marca como probable.</p></div>
+        <div><h2 id="agenda-title">Fútbol próximo</h2><p>Partidos programados. Si el calendario no informa el canal, se sugiere una señal argentina y se marca como probable.</p></div>
         <Link href="/live" className="section-link">Ver agenda <IconArrowRight size={15} /></Link>
       </div>
       {today.length ? <div className="fixture-grid">{today.map((fixture) => {
