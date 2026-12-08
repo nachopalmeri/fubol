@@ -1,28 +1,29 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import ChannelBrowser from "@/components/ChannelBrowser";
-import FixtureCard from "@/components/FixtureCard";
+import FixtureCard, { TeamSpotlight } from "@/components/FixtureCard";
 import {
+  currentStatus,
   dateKeyInTz,
-  formatKickoff,
+  getFavoriteFixtures,
   getFixtures,
   liveFixtures,
   matchFixtureChannels,
   mergeChannelFixtures,
-  todaysFixtures,
+  sameTeam,
   type Fixture,
 } from "@/lib/live/fixtures";
 import { getAllChannels } from "@/lib/live/sources";
 import { env } from "@/lib/env";
 import { requirePageSession } from "@/lib/auth";
 import { withTimeout } from "@/lib/http";
-import { IconArrowRight, IconBall, IconSettings, IconSpark, IconTv } from "@/components/icons";
+import { IconBall, IconSettings, IconSpark } from "@/components/icons";
 
 export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
   title: "En vivo",
-  description: "Agenda de fútbol y canales disponibles, con failover automático.",
+  description: "Partidos en curso, tu equipo, la agenda y los canales.",
 };
 
 function dayLabel(key: string, sampleKickoff: number): string {
@@ -31,177 +32,142 @@ function dayLabel(key: string, sampleKickoff: number): string {
   const tomorrow = dateKeyInTz(new Date(Date.now() + 86_400_000), timeZone);
   if (key === today) return "Hoy";
   if (key === tomorrow) return "Mañana";
-  const formatted = new Intl.DateTimeFormat("es-AR", {
-    timeZone,
-    weekday: "long",
-    day: "numeric",
-    month: "long",
-  }).format(new Date(sampleKickoff));
+  const formatted = new Intl.DateTimeFormat("es-AR", { timeZone, weekday: "long", day: "numeric" }).format(
+    new Date(sampleKickoff),
+  );
   return formatted.charAt(0).toUpperCase() + formatted.slice(1);
+}
+
+function sameMatch(a: Fixture, b: Fixture): boolean {
+  return (
+    Math.abs(a.kickoff - b.kickoff) < 86_400_000 &&
+    ((sameTeam(a.home, b.home) && sameTeam(a.away, b.away)) || (sameTeam(a.home, b.away) && sameTeam(a.away, b.home)))
+  );
 }
 
 export default async function LivePage() {
   const session = await requirePageSession("live");
-  const [fixturesResult, channelsResult] = await Promise.allSettled([
-    withTimeout(getFixtures({ daysBack: 1, daysForward: 2 }), 15000, "fixtures"),
+  const [fixturesResult, channelsResult, favoritesResult] = await Promise.allSettled([
+    withTimeout(getFixtures({ daysBack: 0, daysForward: 2 }), 15000, "fixtures"),
     withTimeout(getAllChannels(), 9000, "channels"),
+    withTimeout(getFavoriteFixtures(), 9000, "favorites"),
   ]);
-  // Distinguishing a failure from an empty result is the difference between
-  // "no hay fútbol hoy" and "el proveedor no respondió". They used to render
-  // the same empty state.
+  // A failure and an empty result read differently: "no hay fútbol hoy" is not
+  // "el proveedor no respondió".
   const agendaFailed = fixturesResult.status === "rejected";
   const channelsFailed = channelsResult.status === "rejected";
   const channels = channelsResult.status === "fulfilled" ? channelsResult.value : [];
-  const fixtures = mergeChannelFixtures(
-    fixturesResult.status === "fulfilled" ? fixturesResult.value : [],
-    channels,
-  );
+  const favorites = favoritesResult.status === "fulfilled" ? favoritesResult.value : [];
+  const fixtures = mergeChannelFixtures(fixturesResult.status === "fulfilled" ? fixturesResult.value : [], channels);
 
   const now = Date.now();
   const live = liveFixtures(fixtures, now);
-  const today = todaysFixtures(fixtures, now);
-  const matches = fixtures.map((fixture) => matchFixtureChannels(fixture, channels));
-  const byId = new Map(matches.map((match) => [match.fixture.id, match]));
   const isAdmin = session.role === "admin";
+  const match = (fixture: Fixture) => matchFixtureChannels(fixture, channels);
 
+  // The agenda shows what is not already on the live shelf: upcoming first,
+  // then today's results.
+  const upcoming = fixtures.filter((fixture) => currentStatus(fixture, now) !== "live");
   const groups = new Map<string, Fixture[]>();
-  for (const fixture of fixtures) {
+  for (const fixture of upcoming) {
     const key = dateKeyInTz(new Date(fixture.kickoff), env.timezone);
-    const list = groups.get(key) ?? [];
-    list.push(fixture);
-    groups.set(key, list);
+    groups.set(key, [...(groups.get(key) ?? []), fixture]);
   }
   const ordered = [...groups.entries()].sort(([a], [b]) => a.localeCompare(b));
+  const rank = (fixture: Fixture) => (currentStatus(fixture, now) === "scheduled" ? 0 : 1);
+
+  // Prefer the agenda's copy of the favourite's match: it carries the channels
+  // matched from the catalog under the same id the rest of the page uses.
+  const spotlight = favorites.map((favorite) => fixtures.find((fixture) => sameMatch(fixture, favorite)) ?? favorite);
 
   return (
-    <main className="shell">
-      <header className="page-head">
-        <div>
-          <span className="eyebrow">
-            <IconTv size={14} /> Señales y agenda
-          </span>
-          <h1>En vivo</h1>
-          <p>
-            {live.length > 0
-              ? `${live.length} partido${live.length === 1 ? "" : "s"} en curso según el horario. `
-              : "No hay partidos en curso ahora mismo. "}
-            Elegí un canal o un partido con señal asociada. Hora argentina.
-          </p>
-        </div>
-        <div className="page-actions">
-          {isAdmin && (
-            <Link href="/admin" className="btn btn-ghost btn-sm">
-              <IconSettings size={15} /> Configurar fuentes
-            </Link>
-          )}
-          <Link href="/buscar" className="btn btn-primary btn-sm">
-            Buscar película o serie <IconArrowRight size={15} />
+    <main className="shell live-page">
+      <header className="live-head">
+        <h1>En vivo</h1>
+        {isAdmin && (
+          <Link href="/admin" className="btn btn-ghost btn-sm">
+            <IconSettings size={15} /> Fuentes
           </Link>
-        </div>
+        )}
       </header>
 
-      {channels.length === 0 && (
-        <div className="empty-inline" style={{ marginBottom: 26 }}>
-          <span className="empty-icon">
-            <IconSpark size={20} />
-          </span>
-          <div>
-            <h3>{channelsFailed ? "No pudimos cargar los canales" : "No hay canales cargados"}</h3>
+      <section className="live-sec" aria-labelledby="now-title">
+        <h2 id="now-title">Ahora en cancha</h2>
+        {live.length > 0 ? (
+          <div className="fx-shelf">
+            {live.map((fixture) => (
+              <FixtureCard key={fixture.id} match={match(fixture)} />
+            ))}
+          </div>
+        ) : (
+          <p className="fx-muted live-empty">No hay partidos en curso. Abajo está lo que viene.</p>
+        )}
+      </section>
+
+      {spotlight.length > 0 && (
+        <section className="live-sec" aria-labelledby="team-title">
+          <h2 id="team-title">Tu equipo</h2>
+          <div className="fx-spot-list">
+            {spotlight.map((fixture) => (
+              <TeamSpotlight key={fixture.id} match={match(fixture)} />
+            ))}
+          </div>
+        </section>
+      )}
+
+      <section className="live-sec" aria-labelledby="agenda-title">
+        <h2 id="agenda-title">Agenda</h2>
+        {ordered.length === 0 ? (
+          <div className="empty-state">
+            <IconBall size={28} />
+            <h3>{agendaFailed ? "No pudimos cargar la agenda" : "Sin partidos en la agenda"}</h3>
             <p>
-              {channelsFailed
-                ? "Las fuentes configuradas no respondieron a tiempo. No es que no haya canales: volvé a cargar la página en unos segundos."
-                : isAdmin
-                  ? "Agregá una lista M3U, una cuenta Xtream, un HLS directo o un addon desde el panel para empezar."
-                  : "Pedile a quien administra que agregue una fuente de vivo. Mientras tanto podés ver el catálogo VOD."}
+              {agendaFailed
+                ? "El calendario no respondió a tiempo. Los canales de abajo funcionan igual."
+                : "No hay partidos de estos torneos en los próximos días."}
             </p>
-            {isAdmin && !channelsFailed && (
-              <Link href="/admin" className="btn btn-primary btn-sm" style={{ marginTop: 10 }}>
-                <IconSettings size={15} /> Abrir panel
-              </Link>
-            )}
           </div>
-        </div>
-      )}
-
-      {live.length > 0 && (
-        <section className="section" style={{ marginTop: 0 }}>
-          <div className="section-head">
-            <div>
-              <h2>Ahora en cancha</h2>
-              <p>El estado se deriva del horario; no se inventan goles ni resultados.</p>
-            </div>
-          </div>
-          <div className="fixture-grid">
-            {live.map((fixture) => {
-              const match = byId.get(fixture.id);
-              return match ? <FixtureCard key={fixture.id} match={match} /> : null;
-            })}
-          </div>
-        </section>
-      )}
-
-      <div className="live-split" style={{ marginTop: live.length > 0 ? 40 : 0 }}>
-        <section>
-          <div className="section-head">
-            <div>
-              <h2>Agenda</h2>
-              <p>Ayer, hoy y los próximos dos días.</p>
-            </div>
-            <span className="chip">{today.length} hoy</span>
-          </div>
-
-          {ordered.length === 0 ? (
-            <div className="empty-state">
-              <IconBall size={28} />
-              <h2>{agendaFailed ? "No pudimos cargar la agenda" : "Sin partidos en la agenda"}</h2>
-              <p>
-                {agendaFailed
-                  ? "El proveedor de calendario no respondió a tiempo. Los canales de la derecha funcionan igual: si hay un partido en curso, aparece ahí."
-                  : "El calendario no devolvió eventos para estas fechas. Su plan gratuito cubre muy pocas ligas, así que los partidos que el catálogo sí puede abrir aparecen en Canales."}
-              </p>
-              <Link href="/buscar" className="btn btn-ghost btn-sm">
-                Ir al catálogo
-              </Link>
-            </div>
-          ) : (
-            ordered.map(([key, dayFixtures]) => {
-              const sorted = [...dayFixtures].sort((a, b) => {
-                const rank = (fixture: Fixture) =>
-                  fixture.status === "live" ? 0 : fixture.status === "scheduled" ? 1 : 2;
-                return rank(a) - rank(b) || a.kickoff - b.kickoff;
-              });
-              const sample = sorted[0];
-              if (!sample) return null;
-              return (
-                <div className="agenda-day" key={key}>
-                  <h2>
-                    {dayLabel(key, sample.kickoff)} ·{" "}
-                    <span style={{ color: "var(--muted-2)", fontWeight: 500, textTransform: "none" }}>
-                      {formatKickoff(sample.kickoff)}
-                    </span>
-                  </h2>
-                  <div className="fixture-grid">
-                    {sorted.map((fixture) => {
-                      const match = byId.get(fixture.id);
-                      return match ? <FixtureCard key={fixture.id} match={match} /> : null;
-                    })}
-                  </div>
+        ) : (
+          ordered.map(([key, dayFixtures]) => {
+            const sorted = [...dayFixtures].sort((a, b) => rank(a) - rank(b) || a.kickoff - b.kickoff);
+            const sample = sorted[0];
+            if (!sample) return null;
+            return (
+              <div className="fx-day" key={key}>
+                <h3>{dayLabel(key, sample.kickoff)}</h3>
+                <div className="fx-list">
+                  {sorted.map((fixture) => (
+                    <FixtureCard key={fixture.id} match={match(fixture)} variant="row" />
+                  ))}
                 </div>
-              );
-            })
-          )}
-        </section>
+              </div>
+            );
+          })
+        )}
+      </section>
 
-        <aside>
-          <div className="section-head">
+      <section className="live-sec" aria-labelledby="channels-title">
+        <h2 id="channels-title">Canales</h2>
+        {channels.length === 0 ? (
+          <div className="empty-inline">
+            <span className="empty-icon">
+              <IconSpark size={20} />
+            </span>
             <div>
-              <h2>Canales</h2>
-              <p>Buscá por nombre o grupo. Se abre el reproductor y elige la mejor señal.</p>
+              <h3>{channelsFailed ? "No pudimos cargar los canales" : "No hay canales cargados"}</h3>
+              <p>
+                {channelsFailed
+                  ? "Las fuentes no respondieron a tiempo. Volvé a cargar la página en unos segundos."
+                  : isAdmin
+                    ? "Agregá una lista M3U, una cuenta Xtream, un HLS directo o un addon desde el panel."
+                    : "Pedile a quien administra que agregue una fuente de vivo."}
+              </p>
             </div>
           </div>
+        ) : (
           <ChannelBrowser />
-        </aside>
-      </div>
+        )}
+      </section>
     </main>
   );
 }

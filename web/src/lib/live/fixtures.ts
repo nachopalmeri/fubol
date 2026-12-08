@@ -42,6 +42,8 @@ export interface Fixture {
   venue?: string;
   homeLogo?: string;
   awayLogo?: string;
+  /** Match minute while it is being played ("67'"), when the feed knows it. */
+  clock?: string;
   tv?: string[];
   score?: string;
   art?: string;
@@ -234,7 +236,7 @@ const ESPN_INTERNATIONAL_LEAGUES = [
 interface EspnCompetitor {
   homeAway?: "home" | "away";
   score?: string;
-  team?: { displayName?: string; shortDisplayName?: string; logo?: string };
+  team?: { displayName?: string; shortDisplayName?: string; logo?: string; logos?: Array<{ href?: string }> };
 }
 
 export interface EspnEvent {
@@ -246,7 +248,7 @@ export interface EspnEvent {
     venue?: { fullName?: string };
     competitors?: EspnCompetitor[];
     broadcasts?: Array<{ names?: string[] }>;
-    status?: { type?: { state?: string; name?: string; completed?: boolean } };
+    status?: { displayClock?: string; type?: { state?: string; name?: string; completed?: boolean } };
   }>;
 }
 
@@ -285,9 +287,56 @@ export function fixtureFromEspn(event: EspnEvent, league: string): Fixture | nul
     venue: competition.venue?.fullName || undefined,
     tv: tv.length ? tv : undefined,
     score: started && home?.score != null && away?.score != null ? `${home.score}-${away.score}` : undefined,
-    homeLogo: home?.team?.logo || undefined,
-    awayLogo: away?.team?.logo || undefined,
+    homeLogo: home?.team?.logo || teamLogo(home),
+    awayLogo: away?.team?.logo || teamLogo(away),
+    clock: rawStatus === "live" ? competition.status?.displayClock || undefined : undefined,
   };
+}
+
+function teamLogo(competitor: EspnCompetitor | undefined): string | undefined {
+  return competitor?.team?.logos?.[0]?.href || undefined;
+}
+
+/**
+ * The family's clubs, as ESPN team ids. River (16) by default; FUBOL_TEAMS
+ * takes a comma-separated list ("16,5" adds Boca).
+ */
+function favoriteTeamIds(): string[] {
+  const raw = process.env.FUBOL_TEAMS?.trim() || "16";
+  return raw.split(",").map((id) => id.trim()).filter((id) => /^\d+$/.test(id));
+}
+
+/**
+ * Next (or current) match of each favourite club, from ESPN's team schedule.
+ * The agenda only looks two days ahead; River's next match is usually on the
+ * weekend, so it gets its own lookup.
+ */
+export async function getFavoriteFixtures(): Promise<Fixture[]> {
+  const results = await Promise.all(
+    favoriteTeamIds().map(async (id) => {
+      const cacheKey = `fixtures:espn:team:${id}`;
+      const cached = cacheGet<Fixture | null>(cacheKey);
+      if (cached !== undefined) return cached;
+      const url = `https://site.api.espn.com/apis/site/v2/sports/soccer/arg.1/teams/${id}/schedule?fixture=true&lang=es&region=ar`;
+      try {
+        const { data } = await fetchJson<{ events?: Array<EspnEvent & { league?: { name?: string } }> }>(url, {
+          timeoutMs: 8_000,
+        });
+        const next =
+          (data.events ?? [])
+            .map((event) => fixtureFromEspn(event, event.league?.name?.trim() || "Fútbol"))
+            .filter((fixture): fixture is Fixture => fixture !== null)
+            .filter((fixture) => fixture.status !== "finished")
+            .sort((a, b) => a.kickoff - b.kickoff)[0] ?? null;
+        cacheSet(cacheKey, next, 10 * 60_000);
+        return next;
+      } catch (error) {
+        logger.warn("fixtures_team_failed", { id, error });
+        return null;
+      }
+    }),
+  );
+  return results.filter((fixture): fixture is Fixture => fixture !== null);
 }
 
 async function fetchEspnLeagueDay(slug: string, date: string): Promise<Fixture[]> {

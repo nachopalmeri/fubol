@@ -8,6 +8,7 @@ import PosterRow from "@/components/PosterRow";
 import SearchShortcut from "@/components/SearchShortcut";
 import { requirePageSession } from "@/lib/auth";
 import {
+  currentStatus,
   formatKickoffTime,
   getFixtures,
   liveFixtures,
@@ -135,7 +136,11 @@ async function TodaySide({ scope, agenda, canLive }: { scope: string; agenda: Pr
   // A match is listed only when a configured channel carries it: the row is a
   // door into the player, not a schedule (the agenda lives further down).
   const { today, channels } = canLive ? await agenda : EMPTY_AGENDA;
+  // Finished matches stay in the agenda as results; here they would read as
+  // "empieza" for a match that is over. Live ones first.
   const live = today
+    .filter((fixture) => ["live", "scheduled"].includes(currentStatus(fixture)))
+    .sort((a, b) => Number(currentStatus(b) === "live") - Number(currentStatus(a) === "live") || a.kickoff - b.kickoff)
     .map((fixture) => matchFixtureChannels(fixture, channels))
     .filter((match) => match.channels.length > 0)
     .slice(0, 2);
@@ -185,7 +190,7 @@ async function TodaySide({ scope, agenda, canLive }: { scope: string; agenda: Pr
             {live.map((match) => {
               const channel = match.channels[0];
               if (!channel) return null;
-              const playing = match.fixture.status === "live";
+              const playing = currentStatus(match.fixture) === "live";
               return (
                 <li key={match.fixture.id}>
                   <Link href={`/watch/live/${channel.id}`} className="today-item">
