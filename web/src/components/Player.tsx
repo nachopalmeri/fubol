@@ -6,6 +6,7 @@ import type HlsType from "hls.js";
 import LearningPanel from "./LearningPanel";
 import { cuesToVtt, parseCues } from "@/lib/subs/format";
 import { describeSync } from "@/lib/subs/describe";
+import { nearbyCues, offsetFromHeard, type TapCandidate } from "@/lib/subs/tap-sync";
 import {
   IconAlert,
   IconChevronDown,
@@ -300,13 +301,21 @@ export default function Player({
     hideTimerRef.current = null;
   };
 
+  // An open menu keeps the controls up: hiding them under it made the next
+  // tap land on the picture, which closed the menu mid-choice.
+  const panelOpenRef = useRef(false);
+  panelOpenRef.current = panel !== null;
   const revealControls = useCallback(() => {
     setControls(true);
     clearHideTimer();
     hideTimerRef.current = setTimeout(() => {
-      if (videoRef.current && !videoRef.current.paused) setControls(false);
+      if (videoRef.current && !videoRef.current.paused && !panelOpenRef.current) setControls(false);
     }, 3200);
   }, []);
+  // Closing the menu starts the usual countdown again.
+  useEffect(() => {
+    if (panel === null) revealControls();
+  }, [panel, revealControls]);
 
   const failover = useRef<(reason: string) => void>(() => undefined);
   failover.current = (reason: string) => {
@@ -809,10 +818,10 @@ export default function Player({
 
   /** A person's adjustment: kept on this device and shared with the house. */
   const manualSaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const nudgeOffset = (deltaMs: number) => {
+  const nudgeOffset = (deltaMs: number) => setManualOffset(Math.round((offsetMs + deltaMs) / 100) * 100);
+  const setManualOffset = (next: number) => {
     if (!activeSubtitle || !source) return;
     const track = activeSubtitle;
-    const next = Math.round((offsetMs + deltaMs) / 100) * 100;
     setOffsetMs(next);
     setSyncMethod("manual");
     try {
@@ -832,6 +841,64 @@ export default function Player({
       }).catch(() => undefined);
     }, 1200);
   };
+
+  /**
+   * "Tap the line when you hear it": the old Stremio way, and the one anybody
+   * understands without knowing what an offset is.
+   */
+  const [tapLines, setTapLines] = useState<TapCandidate[] | null>(null);
+
+  /**
+   * Only Spanish and whatever is on screen by default: twenty languages in a
+   * phone-sized list bury the two that matter (Stremio did the same, #1539).
+   */
+  const [allSubLangs, setAllSubLangsState] = useState(false);
+  useEffect(() => {
+    try {
+      setAllSubLangsState(localStorage.getItem("fubol:allsublangs") === "1");
+    } catch {
+      // storage may be disabled
+    }
+  }, []);
+  const setAllSubLangs = (value: boolean) => {
+    setAllSubLangsState(value);
+    try {
+      localStorage.setItem("fubol:allsublangs", value ? "1" : "0");
+    } catch {
+      // storage may be disabled
+    }
+  };
+  const keptLangs = new Set(["es", activeSubtitle?.lang].filter(Boolean));
+  const otherLangCount = subtitles.filter((track) => !keptLangs.has(track.lang)).length;
+  // With nothing in Spanish, hiding the rest would leave an empty list.
+  const filterLangs = !allSubLangs && otherLangCount < subtitles.length;
+  const shownSubtitles = filterLangs ? subtitles.filter((track) => keptLangs.has(track.lang)) : subtitles;
+  const hiddenSubtitleCount = subtitles.length - shownSubtitles.length;
+  const openTapSync = () => {
+    const video = videoRef.current;
+    const raw = activeSubtitle ? vttCacheRef.current.get(activeSubtitle.id) : undefined;
+    if (!video || raw === undefined) {
+      setSyncMsg("El subtítulo todavía se está cargando, probá en un segundo.");
+      return;
+    }
+    const lines = nearbyCues(parseCues(raw), video.currentTime * 1000, offsetMs);
+    if (lines.length === 0) {
+      setSyncMsg("No hay frases cerca de este momento. Avanzá hasta una escena con diálogo.");
+      return;
+    }
+    setSyncMsg(null);
+    setTapLines(lines);
+    if (video.paused) void video.play().catch(() => undefined);
+  };
+  const tapHeard = (line: TapCandidate) => {
+    const video = videoRef.current;
+    if (!video) return;
+    const next = offsetFromHeard(line.start, video.currentTime * 1000);
+    setManualOffset(next);
+    setTapLines(null);
+    setSyncMsg(`Listo: subtítulos corridos ${next >= 0 ? "+" : "−"}${(Math.abs(next) / 1000).toFixed(1).replace(".", ",")} s.`);
+  };
+  useEffect(() => setTapLines(null), [activeSub]);
 
   /** Drops the hand adjustment and measures again. */
   const backToAutomatic = () => {
@@ -1467,12 +1534,13 @@ export default function Player({
           {live && delayDetail ? <span className="edge-chip">{delayDetail}</span> : null}
 
           <button
-            className={`icon-btn ${activeSub ? "is-on" : ""}`}
+            className={`icon-btn ${activeSub ? "is-on" : ""} ${measuring ? "is-busy" : ""}`}
             onClick={() => {
               subTouchedRef.current = true;
               setPanel(subsOpen ? null : "subs");
             }}
-            aria-label="Subtítulos"
+            aria-label={measuring ? "Subtítulos (sincronizando)" : "Subtítulos"}
+            aria-busy={measuring ? true : undefined}
           >
             <IconSubs size={21} />
           </button>
@@ -1553,7 +1621,7 @@ export default function Player({
                 Desactivados
               </button>
               {subtitles.length === 0 && <p className="panel-note">No hay subtítulos para este título.</p>}
-              {subtitles.map((track) => (
+              {shownSubtitles.map((track) => (
                 <button
                   key={track.id}
                   className={`panel-item ${activeSub === track.id ? "is-active" : ""}`}
@@ -1566,6 +1634,16 @@ export default function Player({
                   {track.forced && <small>Solo carteles y diálogos en otro idioma</small>}
                 </button>
               ))}
+              {hiddenSubtitleCount > 0 && (
+                <button type="button" className="panel-item panel-item-more" onClick={() => setAllSubLangs(true)}>
+                  Ver otros idiomas ({hiddenSubtitleCount})
+                </button>
+              )}
+              {allSubLangs && otherLangCount > 0 && (
+                <button type="button" className="panel-item panel-item-more" onClick={() => setAllSubLangs(false)}>
+                  Ocultar otros idiomas
+                </button>
+              )}
             </div>
 
             {activeSub && (
@@ -1589,6 +1667,33 @@ export default function Player({
                     +1 s
                   </button>
                 </div>
+                {tapLines ? (
+                  <div className="tap-sync" role="group" aria-label="Elegí la frase que estás escuchando">
+                    <p className="panel-note">Tocá la frase <strong>justo cuando la escuchás</strong>:</p>
+                    {tapLines.map((line) => (
+                      <button
+                        key={`${line.start}-${line.text}`}
+                        type="button"
+                        className="panel-item tap-line"
+                        onClick={() => tapHeard(line)}
+                      >
+                        {line.text}
+                      </button>
+                    ))}
+                    <div className="tap-actions">
+                      <button type="button" className="btn btn-ghost btn-xs" onClick={openTapSync}>
+                        Otras frases
+                      </button>
+                      <button type="button" className="btn btn-ghost btn-xs" onClick={() => setTapLines(null)}>
+                        Cancelar
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={openTapSync}>
+                    <IconSpark size={15} /> Sincronizar con una frase
+                  </button>
+                )}
                 <p className="panel-note">
                   Si el texto aparece antes de que hablen, tocá <strong>+</strong>; si aparece tarde, <strong>−</strong>.
                   El ajuste queda guardado para esta copia en todos los dispositivos.
