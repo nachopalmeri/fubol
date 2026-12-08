@@ -1,6 +1,13 @@
 # Fubol — estado de ejecución
 
-Actualizado: 2026-11-15
+Actualizado: 2026-12-08
+
+## TODO: ver sin home server (pendiente, 2026-12-08)
+Objetivo: que mamá abra Fubol desde el celular y ande aunque la PC de casa esté apagada.
+- [ ] TorBox (debrid, ~USD 3-5/mes): el usuario lo contrata y carga la clave con `scripts/set-torbox-key.ps1` (pregunta oculta). Con eso, películas y series se resuelven en la nube y dejan de depender de TorrServer y de la PC. Después se completa F1.
+- [ ] Medir qué queda dependiendo de la PC: los canales en vivo que piden Referer o headers propios siguen necesitando el relay o el proxy.
+- [ ] Más adelante, alternativa gratis: empaquetar Fubol como app de escritorio o Android con el motor de streaming adentro, como hace Stremio.
+- Por qué hoy hace falta la PC: un navegador no puede bajar torrents, recodificar con ffmpeg ni mandar headers propios. Stremio y Nuvio traen ese servidor dentro de la app o usan debrid.
 
 ## Ver ahora: nunca trabado, fuentes elegibles y subtítulos alineados por copia (2026-11-15)
 - [x] **El reproductor ya no se queda en "Conectando…"**: cada fuente tiene 20 s para mostrar imagen (50 s si es P2P) y después pasa sola a la siguiente que no falló; una película que se queda cargando 30 s también cambia, retomando donde iba. La pantalla dice qué fuente prueba, cuántos segundos lleva, cuándo va a cambiar, y ofrece "Probar otra fuente" a los 6 s. Verificado reteniendo la primera fuente para siempre: a los 50 s pasó a la siguiente.
