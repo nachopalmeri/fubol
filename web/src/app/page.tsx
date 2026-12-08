@@ -19,6 +19,7 @@ import {
 } from "@/lib/live/fixtures";
 import { getAllChannels } from "@/lib/live/sources";
 import { getHomeRows } from "@/lib/vod/service";
+import { getLetterboxdLibrary } from "@/lib/letterboxd";
 import { heroItemsFrom } from "@/lib/vod/hero";
 import { listProgress } from "@/lib/state/progress";
 import { withTimeout } from "@/lib/http";
@@ -70,6 +71,12 @@ export default async function HomePage() {
             <TodaySide scope={scope} agenda={agenda} canLive={canLive} />
           </Suspense>
         </section>
+
+        {canVod && (
+          <Suspense fallback={null}>
+            <WatchlistRow />
+          </Suspense>
+        )}
 
         <Suspense fallback={<div className="rows-skeleton" aria-hidden="true" />}>
           <Catalogue rows={rows} session={session} canVod={canVod} />
@@ -265,4 +272,18 @@ function VodSections({ rows }: { rows: Awaited<ReturnType<typeof getHomeRows>> }
     {movies.map((row) => <PosterRow key={row.catalog.id} title={row.catalog.name || "Películas"} metas={row.metas} href="/peliculas" />)}
     {series.map((row) => <PosterRow key={row.catalog.id} title={row.catalog.name || "Series"} metas={row.metas} href="/series" />)}
   </>;
+}
+
+/** The Letterboxd watchlist, newest additions first. Nothing when not linked. */
+async function WatchlistRow() {
+  const library = await withTimeout(getLetterboxdLibrary(), 5000, "letterboxd").catch(() => null);
+  if (!library || library.watchlist.length === 0) return null;
+  return (
+    <PosterRow
+      title="Tu watchlist"
+      subtitle={`De Letterboxd · ${library.watchlistTotal} películas`}
+      metas={library.watchlist.slice(0, 20)}
+      href="/peliculas?lista=watchlist"
+    />
+  );
 }

@@ -3,7 +3,7 @@ import type { AddonMetaPreview } from "@/lib/addons";
 import { IconArrowRight, IconPlay } from "./icons";
 import Rail from "./Rail";
 
-export function PosterCard({ meta }: { meta: AddonMetaPreview }) {
+export function PosterCard({ meta, watched = false }: { meta: AddonMetaPreview; watched?: boolean }) {
   const href = meta.type === "series"
     ? meta.playableId
       ? `/watch/series/${encodeURIComponent(meta.id)}?ep=${encodeURIComponent(meta.playableId)}`
@@ -22,6 +22,7 @@ export function PosterCard({ meta }: { meta: AddonMetaPreview }) {
           <span className="poster-fallback" aria-hidden="true"><span>{meta.type === "series" ? "SERIE" : "PELÍCULA"}</span>{meta.name}</span>
         )}
         <span className="poster-play" aria-hidden="true"><IconPlay size={18} /></span>
+        {watched && <span className="poster-watched">Vista</span>}
       </div>
       <div className="poster-copy">
         <strong>{meta.name}</strong>

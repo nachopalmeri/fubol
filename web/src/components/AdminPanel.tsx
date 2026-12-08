@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import LetterboxdSettings from "./LetterboxdSettings";
 import type { AddonRow, AddonKind } from "@/lib/vod/store";
 import type { LiveSourceKind } from "@/lib/live/types";
 import {
@@ -1017,6 +1018,7 @@ export default function AdminPanel({ initialTab = "links" }: { initialTab?: Admi
 
       {tab === "addons" && (
         <div className="admin-grid">
+          <LetterboxdSettings />
           <section className="panel">
             <div className="panel-head">
               <div>

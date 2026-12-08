@@ -16,6 +16,10 @@ export default function BrowseView({
   genre,
   sort,
   isAdmin,
+  list,
+  watchlistLabel,
+  watched = [],
+  note,
 }: {
   title: string;
   basePath: string;
@@ -23,9 +27,18 @@ export default function BrowseView({
   genre?: string;
   sort: BrowseSort;
   isAdmin: boolean;
+  /** "watchlist" when showing the Letterboxd watchlist instead of a catalog. */
+  list?: "watchlist";
+  /** Chip label for the watchlist; no chip when Letterboxd is not linked. */
+  watchlistLabel?: string;
+  /** IMDb ids logged as watched on Letterboxd. */
+  watched?: string[];
+  note?: string;
 }) {
-  const href = (next: { genre?: string; sort?: BrowseSort }) => {
+  const seen = new Set(watched);
+  const href = (next: { genre?: string; sort?: BrowseSort; list?: "watchlist" }) => {
     const params = new URLSearchParams();
+    if (next.list) params.set("lista", next.list);
     if (next.genre) params.set("genero", next.genre);
     if (next.sort && next.sort !== "popular") params.set("orden", "mejores");
     const query = params.toString();
@@ -42,9 +55,14 @@ export default function BrowseView({
       {result.filterable && (
         <div className="browse-bar">
           <nav className="browse-chips" aria-label="Género">
-            <Link href={href({ sort })} aria-current={!genre ? "page" : undefined} scroll={false}>
+            <Link href={href({ sort })} aria-current={!genre && !list ? "page" : undefined} scroll={false}>
               Todas
             </Link>
+            {watchlistLabel && (
+              <Link href={href({ list: "watchlist" })} aria-current={list ? "page" : undefined} scroll={false}>
+                {watchlistLabel}
+              </Link>
+            )}
             {result.genres.map((option) => (
               <Link
                 key={option}
@@ -56,16 +74,18 @@ export default function BrowseView({
               </Link>
             ))}
           </nav>
-          <nav className="browse-sort" aria-label="Orden">
+          {!list && <nav className="browse-sort" aria-label="Orden">
             <Link href={href({ genre, sort: "popular" })} aria-current={sort === "popular" ? "page" : undefined} scroll={false}>
               Populares
             </Link>
             <Link href={href({ genre, sort: "best" })} aria-current={sort === "best" ? "page" : undefined} scroll={false}>
               Mejor puntuadas
             </Link>
-          </nav>
+          </nav>}
         </div>
       )}
+
+      {note && result.metas.length > 0 && <p className="browse-note">{note}</p>}
 
       {result.metas.length === 0 ? (
         <div className="empty-state browse-empty">
@@ -91,7 +111,7 @@ export default function BrowseView({
       ) : (
         <div className="browse-grid">
           {result.metas.map((meta) => (
-            <PosterCard key={meta.id} meta={meta} />
+            <PosterCard key={meta.id} meta={meta} watched={seen.has(meta.id)} />
           ))}
         </div>
       )}
