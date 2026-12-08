@@ -6,6 +6,7 @@ import { getChannelById, getLiveSource, normalizeChannelName, relatedChannels } 
 import { probeSource } from "./probe";
 import { relayAvailable } from "./relay";
 import { rankProbes } from "./rank";
+import { untilFirstOk } from "./first-ok";
 import type { Channel, PlaySource, ProbeResult } from "./types";
 
 export interface LiveSession {
@@ -79,6 +80,7 @@ export async function buildLiveSession(channelId: string, maxSources = 6): Promi
   let setupRequired: AddonSetupRequired | null = null;
   let candidates: Candidate[] = [];
 
+  const started = Date.now();
   if (channel.addon) {
     try {
       candidates = await resolveAddonChannel(channel);
@@ -142,23 +144,36 @@ export async function buildLiveSession(channelId: string, maxSources = 6): Promi
       timeoutMs,
     });
 
-  let probes = await mapLimit(list, 4, async (candidate) => ({
-    candidate,
-    probe: await probe(candidate, 7000),
-  }));
+  const resolvedAt = Date.now();
+  // Every candidate at once with one generous budget; the first good answer
+  // wins (see first-ok.ts). A slow restreamer gets 15 s, more than the old
+  // 7 s first round, without making a fast one wait for it.
+  const first = await untilFirstOk(
+    list,
+    async (candidate) => ({ candidate, probe: await probe(candidate, 15_000) }),
+    (entry) => entry.probe.ok,
+  );
+  let probes = first.done.map((entry) => entry.result);
 
-  // A restreamer that has just been woken up (or that throttles a burst of
-  // parallel requests) fails the whole first batch with a timeout. Retrying one
-  // at a time with a longer budget recovers that case instead of telling the
-  // viewer the channel is down.
-  if (!probes.some((entry) => entry.probe.ok)) {
+  // A restreamer that throttles a burst of parallel requests fails the whole
+  // round quickly. Only then retry one at a time: after a round that already
+  // ran out its 15 s, another 12 s per candidate would only add waiting.
+  const roundMs = Date.now() - resolvedAt;
+  if (!probes.some((entry) => entry.probe.ok) && probes.length > 0 && roundMs < 8000) {
     logger.info("live_session_probe_retry", { channelId, candidates: probes.length });
-    const retried = await mapLimit(list, 1, async (candidate) => ({
-      candidate,
-      probe: await probe(candidate, 12_000),
+    const retried = await mapLimit(probes, 1, async (entry) => ({
+      candidate: entry.candidate,
+      probe: await probe(entry.candidate, 12_000),
     }));
     probes = retried.map((entry, index) => (entry.probe.ok ? entry : probes[index] ?? entry));
   }
+
+  logger.info("live_session_timing", {
+    channelId,
+    resolveMs: resolvedAt - started,
+    probeMs: Date.now() - resolvedAt,
+    candidates: list.length,
+  });
 
   const sorted = rankProbes(probes);
   const ok = sorted.filter((entry) => entry.probe.ok);

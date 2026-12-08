@@ -105,6 +105,16 @@ export async function deleteLiveSource(id: string): Promise<void> {
   invalidateChannelCache();
 }
 
+/** One refresh per source at a time, shared by every caller that needs it. */
+const refreshing = new Map<string, Promise<Channel[]>>();
+
+/**
+ * Stale-while-revalidate. A list older than ten minutes is still served at
+ * once while a fresh one is fetched behind it: with slow addons (Sports
+ * Streams, ~10 s per request from Argentina) the whole catalogue took 40 s,
+ * and every ten minutes one viewer opening "En vivo", or a channel, paid it.
+ * Only a source never loaded in this process makes the caller wait.
+ */
 async function loadChannels(source: LiveSource): Promise<Channel[]> {
   const revision = shortHash(JSON.stringify([source.kind, source.url, source.name, source.config]), 16);
   const cacheKey = `channels:${source.id}:${revision}`;
@@ -112,6 +122,21 @@ async function loadChannels(source: LiveSource): Promise<Channel[]> {
   const cached = cacheGet<Channel[]>(cacheKey);
   if (cached) return cached;
 
+  let pending = refreshing.get(cacheKey);
+  if (!pending) {
+    pending = fetchChannels(source, cacheKey, staleKey).finally(() => refreshing.delete(cacheKey));
+    refreshing.set(cacheKey, pending);
+  }
+  const stale = cacheGet<Channel[]>(staleKey);
+  if (stale) {
+    // The refresh keeps running; its failure is already logged and keeps the stale copy.
+    pending.catch(() => undefined);
+    return stale;
+  }
+  return pending;
+}
+
+async function fetchChannels(source: LiveSource, cacheKey: string, staleKey: string): Promise<Channel[]> {
   try {
     let channels: Channel[] = [];
     if (source.kind === "m3u") {
