@@ -1,6 +1,7 @@
 import dns from "node:dns/promises";
 import net from "node:net";
 import { env } from "./env";
+import { torrentServerBase } from "./vod/torrent";
 
 const DEFAULT_UA =
   "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36 Fubol/0.1";
@@ -74,9 +75,20 @@ async function resolveHost(hostname: string): Promise<string[]> {
   return addresses;
 }
 
+function isConfiguredResolver(url: URL): boolean {
+  const base = torrentServerBase();
+  if (!base) return false;
+  try {
+    return new URL(base).origin === url.origin;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Blocks SSRF: only http(s), no loopback/link-local/metadata/private ranges
- * unless the operator explicitly opts in (LAN IPTV).
+ * unless the operator explicitly opts in (LAN IPTV) or configured that exact
+ * origin as its torrent resolver.
  */
 export async function assertSafeUrl(raw: string): Promise<URL> {
   let url: URL;
@@ -88,6 +100,11 @@ export async function assertSafeUrl(raw: string): Promise<URL> {
   if (url.protocol !== "http:" && url.protocol !== "https:") {
     throw new UpstreamError("Solo se permiten URLs http/https", 400);
   }
+  // The torrent resolver the operator configured is theirs on purpose: a
+  // home install runs it next to the app on 127.0.0.1 or the LAN, and
+  // blocking it as "private" broke every torrent there. Only that exact
+  // origin is trusted; another port on the same host is not.
+  if (isConfiguredResolver(url)) return url;
   if (hostIsPrivate(url.hostname)) {
     if (env.allowPrivateSources) return url;
     throw new UpstreamError("Destino privado bloqueado (FUBOL_ALLOW_PRIVATE_SOURCES=1 para LAN)", 403);

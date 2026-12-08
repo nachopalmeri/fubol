@@ -10,6 +10,7 @@ import { createShareLink } from "@/lib/links";
 import { resetRateLimits } from "@/lib/rate-limit";
 import { signRelayUrl, signStreamUrl, signSubtitleUrl, verifyStreamToken } from "@/lib/stream-token";
 import { readBytesCapped } from "@/lib/subs/service";
+import { setTorrentServerBase } from "@/lib/vod/torrent";
 
 vi.mock("@/lib/auth", async (original) => ({
   ...await original<typeof import("@/lib/auth")>(),
@@ -76,6 +77,19 @@ describe("SSRF guard", () => {
     for (const url of blocked) {
       await expect(assertSafeUrl(url), url).rejects.toBeInstanceOf(UpstreamError);
     }
+  });
+
+  it("trusts only the exact resolver origin the operator configured", async () => {
+    setTorrentServerBase("http://127.0.0.1:11470");
+    try {
+      const url = await assertSafeUrl("http://127.0.0.1:11470/abc/0");
+      expect(url.port).toBe("11470");
+      await expect(assertSafeUrl("http://127.0.0.1:11471/abc/0")).rejects.toBeInstanceOf(UpstreamError);
+      await expect(assertSafeUrl("http://192.168.1.10:11470/abc")).rejects.toBeInstanceOf(UpstreamError);
+    } finally {
+      setTorrentServerBase(undefined);
+    }
+    await expect(assertSafeUrl("http://127.0.0.1:11470/abc/0")).rejects.toBeInstanceOf(UpstreamError);
   });
 
   it("still allows a public address written as IPv6", async () => {

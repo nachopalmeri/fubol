@@ -177,17 +177,38 @@ function endpoint(manifestUrl: string, path: string): string {
   return url.toString();
 }
 
+/**
+ * Slow origins: Sports Streams answers in ~10 s from Argentina (measured
+ * 2026-12-08, 10.2–11.4 s for its bare root), so 12 s cut it off from a
+ * home install while Vercel, closer to it, got through.
+ */
+const MANIFEST_TIMEOUT_MS = 25_000;
+const CATALOG_TIMEOUT_MS = 25_000;
+
+/**
+ * One request per manifest while it is in flight. Sports Streams is eighteen
+ * live sources sharing one manifest; at startup all eighteen asked for it at
+ * once, and the slow origin timed every one of them out.
+ */
+const manifestsInFlight = new Map<string, Promise<AddonManifest>>();
+
 export async function getManifest(manifestUrl: string, ttlMs = 30 * 60_000): Promise<AddonManifest> {
   const normalized = normalizeManifestUrl(manifestUrl);
   const cacheKey = `addon:manifest:${normalized}`;
   const cached = cacheGet<AddonManifest>(cacheKey);
   if (cached) return cached;
-  const { data } = await fetchJson<AddonManifest>(normalized, { timeoutMs: 12000 });
-  if (!data || typeof data.id !== "string" || typeof data.name !== "string") {
-    throw new UpstreamError("Manifest inválido", 502);
-  }
-  cacheSet(cacheKey, data, ttlMs);
-  return data;
+  const pending = manifestsInFlight.get(normalized);
+  if (pending) return pending;
+  const request = (async () => {
+    const { data } = await fetchJson<AddonManifest>(normalized, { timeoutMs: MANIFEST_TIMEOUT_MS });
+    if (!data || typeof data.id !== "string" || typeof data.name !== "string") {
+      throw new UpstreamError("Manifest inválido", 502);
+    }
+    cacheSet(cacheKey, data, ttlMs);
+    return data;
+  })().finally(() => manifestsInFlight.delete(normalized));
+  manifestsInFlight.set(normalized, request);
+  return request;
 }
 
 function resourceNames(manifest: AddonManifest): string[] {
@@ -207,6 +228,54 @@ function extraPath(extra: Record<string, string | number | undefined>): string {
   return parts.length ? `/${parts.join("&")}` : "";
 }
 
+/**
+ * At most six catalog requests per host at once. Eighteen Sports Streams
+ * categories fired together made its Cloudflare front answer 525 to fifteen
+ * of them (measured 2026-12-08); queued, they go through.
+ */
+const HOST_SLOTS = 6;
+const hostQueues = new Map<string, { active: number; waiting: (() => void)[] }>();
+
+export async function withHostSlot<T>(url: string, task: () => Promise<T>): Promise<T> {
+  let host: string;
+  try {
+    host = new URL(url).host;
+  } catch {
+    return task();
+  }
+  const queue = hostQueues.get(host) ?? { active: 0, waiting: [] };
+  hostQueues.set(host, queue);
+  if (queue.active >= HOST_SLOTS) {
+    await new Promise<void>((resolve) => queue.waiting.push(resolve));
+  }
+  queue.active += 1;
+  try {
+    return await task();
+  } finally {
+    queue.active -= 1;
+    const next = queue.waiting.shift();
+    if (next) next();
+    else if (queue.active === 0) hostQueues.delete(host);
+  }
+}
+
+/**
+ * Origin 5xx (fetchUpstream reports every one as 502, Cloudflare's 525
+ * included) usually clears on a second try a moment later. A timeout (504)
+ * is not retried: it would double an already long wait.
+ */
+const TRANSIENT_STATUS = new Set([502, 503]);
+
+export async function retryTransient<T>(task: () => Promise<T>, delayMs = 1500): Promise<T> {
+  try {
+    return await task();
+  } catch (error) {
+    if (!(error instanceof UpstreamError) || !TRANSIENT_STATUS.has(error.status)) throw error;
+    await new Promise((resolve) => setTimeout(resolve, delayMs));
+    return task();
+  }
+}
+
 export async function getCatalog(
   addon: AddonRef,
   type: string,
@@ -217,9 +286,14 @@ export async function getCatalog(
   const cached = cacheGet<AddonMetaPreview[]>(cacheKey);
   if (cached) return cached;
   const path = `catalog/${encodeURIComponent(type)}/${encodeURIComponent(catalogId)}${extraPath(extra)}.json`;
-  const { data } = await fetchJson<{ metas?: AddonMetaPreview[] }>(endpoint(addon.url, path), {
-    timeoutMs: extra.search ? 15000 : 12000,
-  });
+  const target = endpoint(addon.url, path);
+  const { data } = await withHostSlot(target, () =>
+    retryTransient(() =>
+      fetchJson<{ metas?: AddonMetaPreview[] }>(target, {
+        timeoutMs: extra.search ? 15000 : CATALOG_TIMEOUT_MS,
+      }),
+    ),
+  );
   const metas = Array.isArray(data.metas) ? data.metas.filter((m) => m && m.id && m.name) : [];
   cacheSet(cacheKey, metas, extra.search ? 3 * 60_000 : 15 * 60_000);
   return metas;
@@ -251,9 +325,12 @@ export async function getStreams(
   const cached = options.fresh ? undefined : cacheGet<RawAddonStream[]>(cacheKey);
   if (cached) return usableAddonStreams(cached);
   const path = `stream/${encodeURIComponent(type)}/${encodeURIComponent(id)}.json`;
-  const { data } = await fetchJson<{ streams?: RawAddonStream[] }>(endpoint(addon.url, path), {
-    timeoutMs: 20000,
-  });
+  // Live addons sit behind Cloudflare fronts that answer 500/502/525 under
+  // load; one quick retry turned most of those into a picture.
+  const target = endpoint(addon.url, path);
+  const { data } = await withHostSlot(target, () =>
+    retryTransient(() => fetchJson<{ streams?: RawAddonStream[] }>(target, { timeoutMs: 20000 })),
+  );
   const streams = Array.isArray(data.streams) ? data.streams : [];
   // A fresh resolution is not cached: the URL it returns only works for the
   // address that asked for it, and a cached copy would be replayed by another

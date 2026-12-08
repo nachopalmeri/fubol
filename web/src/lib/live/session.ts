@@ -125,6 +125,11 @@ export async function buildLiveSession(channelId: string, maxSources = 6): Promi
 
   if (list.length === 0) {
     if (setupRequired) throw setupRequired;
+    // An addon channel has no fixed URLs: when its addon failed, "no sources
+    // configured" sent people to the panel for a problem a retry fixes.
+    if (channel.addon && notes.includes("El addon de vivo no respondió")) {
+      throw new Error("La fuente de este canal no respondió. Probá de nuevo en unos segundos.");
+    }
     throw new Error("Este canal no tiene fuentes configuradas");
   }
 
