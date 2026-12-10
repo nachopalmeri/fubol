@@ -133,3 +133,44 @@ describe("VOD normalization", () => {
     expect(source?.hdr).toBe(true);
   });
 });
+
+describe("P2P ranking (no debrid)", () => {
+  // Interstellar, measured 2026-12-10: a 24 GB DTS remux ranked first only
+  // because its release group is "⚡KyX-LazerTeam⚡", and two 4K copies with
+  // no seeder count came next and each held the player 90 s before failing.
+  // The 2.3 GB YIFY MP4 with 951 people sharing came fifth.
+  it("puts a well-seeded MP4 ahead of a ⚡-named remux and unknown swarms", () => {
+    const previous = process.env.FUBOL_TORRENT_SERVER;
+    process.env.FUBOL_TORRENT_SERVER = "http://stremio-server:11470";
+    try {
+      const streams: RawAddonStream[] = [
+        {
+          name: "Torrentio\n1080p",
+          title: "Film.2014.[IMAX.Edition].MULTI.Bluray.1080P.x264.DTS.HDMA.5.1-FraMeSToR & ⚡KyX-LazerTeam⚡\n👤 11 💾 24.36 GB",
+          infoHash: "a".repeat(40),
+          fileIdx: 0,
+          behaviorHints: { filename: "Film.2014.1080P.x264.DTS-KyX.mkv" },
+        },
+        {
+          name: "Comet 2160p",
+          title: "Film.2014.2160p.BluRay.x265.AAC.5.1-⚡KyX-LazerTeam⚡ 💾 8 GB",
+          infoHash: "b".repeat(40),
+          behaviorHints: { filename: "Film.2014.2160p.x265-KyX.mkv" },
+        },
+        {
+          name: "Torrentio\n1080p",
+          title: "Film.2014.1080p.BluRay.x264.YIFY.mp4\n👤 951 💾 2.3 GB",
+          infoHash: "c".repeat(40),
+          fileIdx: 0,
+        },
+      ];
+      const sources = normalizeStreams(addon, streams);
+      expect(sources[0]?.releaseName).toContain("YIFY");
+      expect(sources.every((source) => !source.cached)).toBe(true);
+      expect(sources[sources.length - 1]?.quality).toBe("2160p");
+    } finally {
+      if (previous === undefined) delete process.env.FUBOL_TORRENT_SERVER;
+      else process.env.FUBOL_TORRENT_SERVER = previous;
+    }
+  });
+});
