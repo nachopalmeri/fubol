@@ -182,3 +182,14 @@ describe("official link-out", () => {
     expect(officialOptions({ league: "Premier League" })).toEqual([]);
   });
 });
+
+import { sameTeam as sameClub } from "@/lib/live/fixtures";
+describe("Spanish club names", () => {
+  it("matches the agenda's Spanish names with the channel list", () => {
+    expect(sameClub("Bolonia", "Bologna")).toBe(true);
+    expect(sameClub("Niza", "Nice")).toBe(true);
+    expect(sameClub("Bayern Múnich", "Bayern Munchen")).toBe(true);
+    expect(sameClub("Club Brujas", "Club Brugge")).toBe(true);
+    expect(sameClub("Bolonia", "Napoli")).toBe(false);
+  });
+});

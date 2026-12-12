@@ -616,10 +616,29 @@ function sameOpponents(a: Opponents, b: Opponents): boolean {
     (sameTeam(a.home, b.away) && sameTeam(a.away, b.home));
 }
 
+/**
+ * Spanish names the agenda uses for European clubs, mapped to the names the
+ * channel lists carry. Without them "Como vs Bolonia" showed no signal while
+ * "Como vs Bologna" was on air.
+ */
+const TEAM_ALIASES: Record<string, string> = {
+  brujas: "brugge", bolonia: "bologna", napoles: "napoli", genova: "genoa", venecia: "venezia",
+  florencia: "fiorentina", turin: "torino", marsella: "marseille", niza: "nice", burdeos: "bordeaux",
+  estrasburgo: "strasbourg", munich: "munchen", hamburgo: "hamburg", colonia: "koln",
+  friburgo: "freiburg", maguncia: "mainz", francfort: "frankfurt", wolfsburgo: "wolfsburg",
+  augsburgo: "augsburg", gante: "gent", amberes: "antwerp", oporto: "porto", lisboa: "lisbon",
+  "estrella roja": "crvena zvezda", copenhague: "copenhagen", praga: "praha",
+};
+const ALIAS_PATTERN = new RegExp(`\\b(${Object.keys(TEAM_ALIASES).join("|")})\\b`, "g");
+
+function localTeamName(team: string): string {
+  return normalizeChannelName(team).replace(ALIAS_PATTERN, (word) => TEAM_ALIASES[word] ?? word);
+}
+
 /** Loose same-club check: "River Plate" ~ "CA River Plate", "Feyenoord" ~ "Feyenoord Rotterdam". */
 export function sameTeam(a: string, b: string): boolean {
-  const left = normalizeChannelName(a).replace(/\bclub brujas\b/g, "club brugge");
-  const right = normalizeChannelName(b).replace(/\bclub brujas\b/g, "club brugge");
+  const left = localTeamName(a);
+  const right = localTeamName(b);
   if (!left || !right) return false;
   if (left === right || ` ${left} `.includes(` ${right} `) || ` ${right} `.includes(` ${left} `)) return true;
   const tokens = new Set(teamTokens(a));
