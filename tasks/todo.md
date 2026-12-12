@@ -11,6 +11,9 @@ Actualizado: 2026-12-12
 - [x] **El video viene directo del CDN** (no pasa por Vercel): 0,02-0,9 s por segmento contra 1,0-1,6 s por el proxy; si el CDN falla vuelve al proxy. CSP `connect-src` abre `https:` para eso.
 - [x] Delay: el reproductor se ubica a 12 s del vivo (antes 15 s). El origen del proveedor ya viene ~24-34 s atrasado; eso no depende de la app.
 - [x] Dos espectadores en producción después de los cambios: 11 y 11 refrescos, 0 fallas.
+- [x] **Índice de canales compartido** (Blob, `fubol/channels-index.json`): un servidor nuevo arranca con el último índice completo (<15 min) y lo rehace por detrás. Lista en frío ~1,2 s (antes 2,8 s), en caliente ~0,6 s.
+- [x] El servidor que encontró la señal no se la vuelve a pedir al proveedor para la primera playlist (el token anota la instancia).
+- [x] **El límite del proveedor ya no aparece como "configuración única"**: la sesión responde 429 `provider_busy` y la pantalla muestra cuenta regresiva y reintenta sola. Lo destapó el propio testing (muchos pedidos seguidos); lo que ya se está mirando sigue andando.
 - [x] Activado en Vercel: `FUBOL_OPEN_ACCESS=1` en producción.
 - [ ] Rosario Central vs River no está en el catálogo del proveedor (12/12 14:20). Si no aparece, la app no tiene de dónde sacarlo.
 - [ ] Al terminar las pruebas: sacar `FUBOL_OPEN_ACCESS` y cambiar la contraseña del panel.
