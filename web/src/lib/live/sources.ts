@@ -5,6 +5,7 @@ import { logger } from "../logger";
 import { getCatalog, getManifest, type AddonMetaPreview } from "../addons";
 import { mutateState, readState } from "../state";
 import type { SourceRecord } from "../state/types";
+import { readIndexSnapshot, writeIndexSnapshot } from "./index-snapshot";
 import { entriesToChannels, parseM3u } from "./m3u";
 import { fetchXtreamChannels } from "./xtream";
 import type { Channel, LiveSource, LiveSourceConfig, LiveSourceKind } from "./types";
@@ -220,16 +221,18 @@ async function fetchChannels(source: LiveSource, cacheKey: string, staleKey: str
 }
 
 let indexCache: { at: number; channels: Channel[] } | null = null;
+let snapshotTried = false;
 
 export function invalidateChannelCache(): void {
   indexCache = null;
   indexInflight = null;
+  // Sources changed: an older snapshot would list what was just removed.
+  snapshotTried = true;
 }
 
 let indexInflight: Promise<Channel[]> | null = null;
 
-export async function getAllChannels(): Promise<Channel[]> {
-  if (indexCache && Date.now() - indexCache.at < 60_000) return indexCache.channels;
+function buildIndex(): Promise<Channel[]> {
   // On a cold server the page title and the signal request both need the
   // index at the same moment; they share one build instead of two.
   indexInflight ??= (async () => {
@@ -240,11 +243,31 @@ export async function getAllChannels(): Promise<Channel[]> {
       if (result.status === "fulfilled") channels.push(...result.value);
     }
     indexCache = { at: Date.now(), channels };
+    // Only a complete index is shared: a catalog that failed this time would
+    // otherwise vanish for every other server too.
+    if (results.every((result) => result.status === "fulfilled")) writeIndexSnapshot(channels);
     return channels;
   })().finally(() => {
     indexInflight = null;
   });
   return indexInflight;
+}
+
+export async function getAllChannels(): Promise<Channel[]> {
+  if (indexCache && Date.now() - indexCache.at < 60_000) return indexCache.channels;
+  // A cold server starts from the index another one built a few minutes ago
+  // and rebuilds behind it, instead of making the first viewer wait for every
+  // catalog.
+  if (!indexCache && !snapshotTried) {
+    snapshotTried = true;
+    const snapshot = await readIndexSnapshot();
+    if (snapshot && !indexCache) {
+      indexCache = snapshot;
+      buildIndex().catch(() => undefined);
+      return snapshot.channels;
+    }
+  }
+  return buildIndex();
 }
 
 export async function getChannelById(id: string): Promise<Channel | undefined> {
