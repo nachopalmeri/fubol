@@ -80,7 +80,8 @@ function WatchAction({ match, size = "md" }: { match: FixtureMatch; size?: "md" 
     );
   }
   // A result needs no "sin señal": there is nothing left to watch.
-  if (currentStatus(fixture) === "finished") return null;
+  const status = currentStatus(fixture);
+  if (status === "finished") return null;
   const official = officialOptions(fixture);
   if (official.length > 0) {
     return (
@@ -99,6 +100,11 @@ function WatchAction({ match, size = "md" }: { match: FixtureMatch; size?: "md" 
         ))}
       </div>
     );
+  }
+  // Providers list a match only once it is on, so a later match is not
+  // missing a signal yet: the page refreshes and the button shows up.
+  if (status === "scheduled" && fixture.kickoff - Date.now() > 30 * 60_000) {
+    return <span className="fx-note">La señal aparece al empezar</span>;
   }
   return <span className="fx-note">Sin señal en Fubol</span>;
 }
