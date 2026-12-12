@@ -57,7 +57,7 @@ export default function SearchView({ initialQuery = "" }: { initialQuery?: strin
         <div className="channel-search"><IconSearch size={19} /><input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Película o serie" aria-label="Buscar película o serie" autoFocus /></div>
         <button className="btn btn-primary" type="submit" disabled={loading}>{loading ? "Buscando…" : "Buscar"}</button>
       </form>
-      <p className="search-hint">Escribí al menos dos letras para buscar.</p>
+      {query.trim().length < 2 && <p className="search-hint">Escribí al menos dos letras para buscar.</p>}
     </section>
     {error && <div className="empty-state search-message" role="alert"><IconAlert size={26} /><h2>No pudimos buscar</h2><p>{error}</p></div>}
     {!error && loading && <div className="watch-loading search-message" role="status"><div className="spinner" /><p>Verificando títulos disponibles…</p></div>}
