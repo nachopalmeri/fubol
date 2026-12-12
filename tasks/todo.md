@@ -2,6 +2,17 @@
 
 Actualizado: 2026-12-12
 
+## Pulido del vivo · 12/12 tarde (Claude, todo en producción)
+- [x] Clubes europeos con nombre en castellano (Bolonia, Niza, Múnich...) cruzan con el catálogo en inglés: Como vs Bolonia pasó de "sin señal" a reproducir.
+- [x] Live Now y Hoy sin eventos de deportes ocultos; el mismo canal desde otra fuente se conserva como respaldo.
+- [x] Nombres de canal legibles y secciones en castellano; partidos terminados o suspendidos sin botón Ver; futuros: "Señal por confirmar".
+- [x] Agenda: los días que no son hoy quedan plegados. CLS de /live 0,121 → 0 (pie de página).
+- [x] Géneros en castellano en fichas; búsqueda con nombre accesible y sin ayuda redundante.
+- [x] Enlace para compartir un partido (/live?partido=<id>), hecho por otra sesión.
+- [x] Fuente demo Big Buck Bunny pausada desde el panel (se reactiva con Activar).
+- [ ] Descartado: no descargar catálogos ocultos. Hacen falta para saber qué eventos de Live Now son de hockey o dardos.
+- [ ] Guía de aprendizaje: vault, Efforts/Proyectos/Fubol/Live view polish - 2026-12-12.md
+
 ## En vivo · 12/12, publicado en producción
 - [x] Cada canal una vez por sección; se ocultan dardos, cricket, AFL, hockey, fútbol americano, golf, béisbol y snooker. Catálogo en producción: de 250 a 170 canales, 0 repetidos por sección.
 - [ ] Mergear el PR 1 o el próximo deploy de `main` pisa todo lo del 12/12.
