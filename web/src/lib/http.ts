@@ -109,7 +109,9 @@ export async function assertSafeUrl(raw: string): Promise<URL> {
     if (env.allowPrivateSources) return url;
     throw new UpstreamError("Destino privado bloqueado (FUBOL_ALLOW_PRIVATE_SOURCES=1 para LAN)", 403);
   }
-  if (net.isIP(url.hostname) === 0) {
+  // URL keeps the brackets of an IPv6 literal ("[::1]"), and net.isIP does not
+  // accept them: without stripping, a literal address went to DNS as a name.
+  if (net.isIP(url.hostname.replace(/^\[|\]$/g, "")) === 0) {
     let addresses: string[] = [];
     try {
       addresses = await resolveHost(url.hostname);

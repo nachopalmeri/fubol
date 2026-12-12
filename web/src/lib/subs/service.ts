@@ -228,6 +228,9 @@ export async function audioSync(
     // window in 23 s once and in 181 s the next time. This is an explicit
     // user action with a spinner, so it gets room instead of a false failure.
     signal: AbortSignal.timeout(300_000),
+  }).catch(() => {
+    // The sidecar runs on a machine that can be off: say that, not "Error interno".
+    throw new UpstreamError("El sincronizador por audio no responde (¿la máquina que lo corre está apagada?).", 503);
   });
   if (!res.ok) {
     // Surface what the sidecar said. A bare status turned every cause —
