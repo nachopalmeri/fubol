@@ -45,7 +45,10 @@ function sameMatch(a: Fixture, b: Fixture): boolean {
   );
 }
 
-export default async function LivePage() {
+export default async function LivePage({ searchParams }: {
+  searchParams: Promise<{ partido?: string | string[] }>;
+}) {
+  const { partido } = await searchParams;
   const session = await requirePageSession("live");
   const [fixturesResult, channelsResult, favoritesResult] = await Promise.allSettled([
     withTimeout(getFixtures({ daysBack: 0, daysForward: 2 }), 15000, "fixtures"),
@@ -78,7 +81,13 @@ export default async function LivePage() {
 
   // Prefer the agenda's copy of the favourite's match: it carries the channels
   // matched from the catalog under the same id the rest of the page uses.
-  const spotlight = favorites.map((favorite) => fixtures.find((fixture) => sameMatch(fixture, favorite)) ?? favorite);
+  // A shared link belongs to one event, even when the favourite moves on
+  // to its next match or the provider changes the channel ID.
+  const shared = fixtures.find((fixture) => fixture.id === partido)
+    ?? favorites.find((fixture) => fixture.id === partido);
+  const spotlight = favorites
+    .map((favorite) => fixtures.find((fixture) => sameMatch(fixture, favorite)) ?? favorite)
+    .filter((fixture) => !shared || !sameMatch(fixture, shared));
 
   return (
     <main className="shell live-page">
@@ -91,6 +100,21 @@ export default async function LivePage() {
           </Link>
         )}
       </header>
+
+      {partido !== undefined && (
+        <section className="live-sec" aria-labelledby="shared-title">
+          <h2 id="shared-title">Partido compartido</h2>
+          {shared ? (
+            <TeamSpotlight key={shared.id} match={match(shared)} />
+          ) : (
+            <p className="fx-muted" role="status">
+              {agendaFailed || favoritesResult.status === "rejected"
+                ? "No pudimos consultar el partido. Volvemos a intentar en dos minutos."
+                : "Este partido ya no figura en la agenda."}
+            </p>
+          )}
+        </section>
+      )}
 
       <section className="live-sec" aria-labelledby="now-title">
         <h2 id="now-title">Ahora en cancha</h2>

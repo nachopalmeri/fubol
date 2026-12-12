@@ -3,6 +3,7 @@ import type { CSSProperties } from "react";
 import type { Fixture, FixtureMatch } from "@/lib/live/fixtures";
 import { currentStatus, formatKickoff, formatKickoffTime } from "@/lib/live/fixtures";
 import { officialOptions } from "@/lib/live/official";
+import CopyMatchLink from "./CopyMatchLink";
 import { IconPlay } from "./icons";
 
 function initials(name: string): string {
@@ -60,7 +61,7 @@ function WatchAction({ match, size = "md" }: { match: FixtureMatch; size?: "md" 
   // A result needs no button: the catalog keeps the finished event listed
   // for a while, but it only answers with an agenda page, never video.
   const status = currentStatus(fixture);
-  if (status === "finished") return null;
+  if (status === "finished" || status === "postponed") return null;
   const first = channels[0];
   if (first) {
     return (
@@ -105,7 +106,7 @@ function WatchAction({ match, size = "md" }: { match: FixtureMatch; size?: "md" 
   // Providers list a match only once it is on, so a later match is not
   // missing a signal yet: the page refreshes and the button shows up.
   if (status === "scheduled" && fixture.kickoff - Date.now() > 30 * 60_000) {
-    return <span className="fx-note">La señal aparece al empezar</span>;
+    return <span className="fx-note">Señal por confirmar</span>;
   }
   return <span className="fx-note">Sin señal en Fubol</span>;
 }
@@ -183,28 +184,31 @@ export default function FixtureCard({ match, variant = "card" }: { match: Fixtur
 /** "Tu equipo": the family club's next match, front and centre. */
 export function TeamSpotlight({ match }: { match: FixtureMatch }) {
   const { fixture } = match;
-  const live = currentStatus(fixture) === "live";
+  const status = currentStatus(fixture);
+  const active = status === "scheduled" || status === "live";
   return (
     <article className="fx-spotlight">
       <div className="fx-spot-crests" aria-hidden>
         <Crest name={fixture.home} src={fixture.homeLogo} size="xl" />
-        <span className="fx-muted">{live && fixture.score ? fixture.score.replace("-", " – ") : "vs"}</span>
+        <span className="fx-muted">{hasStarted(fixture) ? fixture.score?.replace("-", " – ") : "vs"}</span>
         <Crest name={fixture.away} src={fixture.awayLogo} size="xl" />
       </div>
       <div className="fx-spot-copy">
         <span className="fx-spot-meta">
-          {live && <span className="live-tag">EN VIVO{fixture.clock ? ` · ${fixture.clock}` : ""}</span>}
+          <StatusLabel fixture={fixture} />
           {fixture.league}
-          {live ? "" : ` · ${formatKickoff(fixture.kickoff)}`}
           {fixture.venue ? ` · ${fixture.venue}` : ""}
         </span>
         <h3>
           {fixture.home} vs {fixture.away}
         </h3>
-        {match.channels.length === 0 && officialOptions(fixture).length > 0 && (
-          <p className="fx-muted">Fubol no tiene esta señal. Miralo en la app oficial:</p>
+        {active && match.channels.length === 0 && (
+          <p className="fx-muted" role="status">
+            Todavía no hay señal en Fubol. La página se actualiza cada dos minutos mientras la tenés a la vista.
+          </p>
         )}
-        <WatchAction match={match} />
+        {(match.channels.length > 0 || officialOptions(fixture).length > 0) && <WatchAction match={match} />}
+        {active && <CopyMatchLink fixtureId={fixture.id} />}
       </div>
     </article>
   );
