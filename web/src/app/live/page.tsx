@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import ChannelBrowser from "@/components/ChannelBrowser";
+import ChannelBrowser, { LiveRefresh } from "@/components/ChannelBrowser";
 import FixtureCard, { TeamSpotlight } from "@/components/FixtureCard";
 import {
   currentStatus,
@@ -84,6 +84,7 @@ export default async function LivePage() {
     <main className="shell live-page">
       <header className="live-head">
         <h1>En vivo</h1>
+        <LiveRefresh />
         {isAdmin && (
           <Link href="/admin" className="btn btn-ghost btn-sm">
             <IconSettings size={15} /> Fuentes
@@ -165,7 +166,7 @@ export default async function LivePage() {
             </div>
           </div>
         ) : (
-          <ChannelBrowser />
+          <ChannelBrowser refreshedAt={now} />
         )}
       </section>
     </main>

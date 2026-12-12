@@ -306,7 +306,9 @@ export async function getCatalog(
   extra: Record<string, string | number | undefined> = {},
 ): Promise<AddonMetaPreview[]> {
   const cacheKey = `addon:catalog:${addon.id}:${shortHash(addon.url, 16)}:${type}:${catalogId}:${JSON.stringify(extra)}`;
-  const cached = cacheGet<AddonMetaPreview[]>(cacheKey);
+  // Live sources already cache the converted channels. A second TTL can
+  // repopulate an expired live list with the very same events.
+  const cached = addon.kind === "live" ? undefined : cacheGet<AddonMetaPreview[]>(cacheKey);
   if (cached) return cached;
   const path = `catalog/${encodeURIComponent(type)}/${encodeURIComponent(catalogId)}${extraPath(extra)}.json`;
   const target = endpoint(addon.url, path);
@@ -318,7 +320,7 @@ export async function getCatalog(
     ),
   );
   const metas = Array.isArray(data.metas) ? data.metas.filter((m) => m && m.id && m.name) : [];
-  cacheSet(cacheKey, metas, extra.search ? 3 * 60_000 : 15 * 60_000);
+  if (addon.kind !== "live") cacheSet(cacheKey, metas, extra.search ? 3 * 60_000 : 15 * 60_000);
   return metas;
 }
 

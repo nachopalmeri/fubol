@@ -2,6 +2,13 @@
 
 Actualizado: 2026-12-12
 
+## En vivo · cambios locales del 12/12, pendientes de publicar
+- [x] Horario argentino si el servidor usa UTC. La agenda y los canales se actualizan cada dos minutos con la pestaña visible.
+- [x] El partido exacto tiene prioridad aunque la guía repita un canal. La grilla conserva la última búsqueda válida ante errores y permite reintentar.
+- [x] Los catálogos de addons de vivo se revalidan bajo demanda después de cinco minutos. Las consultas simultáneas comparten el pedido por instancia. Las respuestas de respaldo no se publican como nuevas.
+- [x] Validación local con 314 tests, TypeScript y ESLint sobre los archivos de esta iteración.
+- [ ] Tras el despliegue, medir el tiempo real desde que aparece un evento en el proveedor hasta que figura en la agenda.
+
 ## Sin contraseñas por ahora y vivo estable con varios mirando (2026-12-12)
 - [x] **Dos personas mirando ya no tumban la señal**: el proxy le pedía el canal al proveedor en cada refresco (~6 s) y su límite devolvía una página HTML en vez de video. Ahora se comparte una respuesta por 20 s y se descarta el aviso de "Rate limit". Verificado en producción: 2 espectadores, 14 y 13 refrescos, 0 fallas.
 - [x] Desplegado a producción (fubol-five) desde `nacho/fubol-solidez` por CLI. **Mergear el PR 1** o el próximo deploy de `main` lo pisa.

@@ -103,6 +103,29 @@ describe("matching a match to its channel", () => {
     expect(match.channels).toHaveLength(0);
   });
 
+  it("keeps different opponents separate even when the broadcaster matches", () => {
+    const other = channel("Boca Juniors vs River Plate");
+    for (const tv of [[], ["ESPN Premium"]]) {
+      const game = fixture("Rosario Central", "River Plate", { tv });
+      const wrong = [other, channel("Rosario Central vs Lanús"), channel("ESPN Premium: Racing vs Lanús")];
+      expect(matchFixtureChannels(game, wrong).channels).toEqual([]);
+      expect(mergeChannelFixtures([game], [other])).toHaveLength(2);
+    }
+  });
+
+  it("prioritizes both clubs over a generic station", () => {
+    const game = fixture("Rosario Central", "River Plate", { tv: ["ESPN Premium"] });
+    const event = channel("River vs Rosario");
+    expect(matchFixtureChannels(game, [channel("ESPN Premium"), event]).channels[0]).toBe(event);
+  });
+
+  it("does not count repeated broadcast listings as extra evidence", () => {
+    const game = fixture("Rosario Central", "River Plate", { tv: ["ESPN", "ESPN Premium", "ESPN Premium"] });
+    const event = channel("River Plate vs Rosario Central");
+    const station = channel("ESPN Premium");
+    expect(matchFixtureChannels(game, [station, event]).channels).toEqual([event, station]);
+  });
+
   it("merges the same match spelled differently by two feeds", () => {
     const merged = mergeChannelFixtures(
       [fixture("Viking FK", "Feyenoord Rotterdam", { source: "espn" })],
