@@ -78,6 +78,26 @@ export async function upsertLiveSource(input: {
   return toSource(source);
 }
 
+/**
+ * Turn every configured source on. Nothing else about a source changes: not
+ * its URL, its config or its priority. Returns the ones that were off.
+ */
+export async function enableAllLiveSources(): Promise<{ total: number; enabled: string[] }> {
+  const now = Date.now();
+  const result = await mutateState((doc) => {
+    const enabled: string[] = [];
+    for (const source of doc.sources) {
+      if (source.enabled) continue;
+      source.enabled = true;
+      source.updatedAt = now;
+      enabled.push(source.name);
+    }
+    return { total: doc.sources.length, enabled };
+  });
+  if (result.enabled.length > 0) invalidateChannelCache();
+  return result;
+}
+
 export async function deleteLiveSource(id: string): Promise<void> {
   await mutateState((doc) => {
     doc.sources = doc.sources.filter((source) => source.id !== id);
@@ -85,6 +105,16 @@ export async function deleteLiveSource(id: string): Promise<void> {
   invalidateChannelCache();
 }
 
+/** One refresh per source at a time, shared by every caller that needs it. */
+const refreshing = new Map<string, Promise<Channel[]>>();
+
+/**
+ * Stale-while-revalidate. A list older than ten minutes is still served at
+ * once while a fresh one is fetched behind it: with slow addons (Sports
+ * Streams, ~10 s per request from Argentina) the whole catalogue took 40 s,
+ * and every ten minutes one viewer opening "En vivo", or a channel, paid it.
+ * Only a source never loaded in this process makes the caller wait.
+ */
 async function loadChannels(source: LiveSource): Promise<Channel[]> {
   const revision = shortHash(JSON.stringify([source.kind, source.url, source.name, source.config]), 16);
   const cacheKey = `channels:${source.id}:${revision}`;
@@ -92,6 +122,21 @@ async function loadChannels(source: LiveSource): Promise<Channel[]> {
   const cached = cacheGet<Channel[]>(cacheKey);
   if (cached) return cached;
 
+  let pending = refreshing.get(cacheKey);
+  if (!pending) {
+    pending = fetchChannels(source, cacheKey, staleKey).finally(() => refreshing.delete(cacheKey));
+    refreshing.set(cacheKey, pending);
+  }
+  const stale = cacheGet<Channel[]>(staleKey);
+  if (stale) {
+    // The refresh keeps running; its failure is already logged and keeps the stale copy.
+    pending.catch(() => undefined);
+    return stale;
+  }
+  return pending;
+}
+
+async function fetchChannels(source: LiveSource, cacheKey: string, staleKey: string): Promise<Channel[]> {
   try {
     let channels: Channel[] = [];
     if (source.kind === "m3u") {
@@ -138,7 +183,9 @@ async function loadChannels(source: LiveSource): Promise<Channel[]> {
       if (!catalogId) throw new UpstreamError("El addon de vivo necesita catalogId", 400);
       const manifest = await getManifest(source.url);
       const catalog = manifest.catalogs?.find((item) => item.id === catalogId);
-      const type = source.config.catalogType ?? catalog?.type ?? "sports";
+      // The manifest knows its own catalog type; the saved one is only a
+      // fallback: a wrong saved type made a working catalog come back empty.
+      const type = catalog?.type ?? source.config.catalogType ?? "sports";
       const addonRef = { id: source.id, name: source.name, url: source.url, kind: "live" as const };
       const metas = await getCatalog(addonRef, type, catalogId);
       channels = metas.slice(0, 300).map((meta: AddonMetaPreview) => ({

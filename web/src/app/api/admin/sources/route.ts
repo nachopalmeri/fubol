@@ -1,5 +1,5 @@
 import { json, readJson, requireAdmin, route } from "@/lib/api";
-import { listLiveSources, upsertLiveSource } from "@/lib/live/sources";
+import { enableAllLiveSources, listLiveSources, upsertLiveSource } from "@/lib/live/sources";
 import type { LiveSourceConfig, LiveSourceKind } from "@/lib/live/types";
 
 export const runtime = "nodejs";
@@ -60,4 +60,14 @@ export const POST = route("admin_sources_upsert", async (request) => {
     priority: body.priority,
   });
   return json({ source: { ...source, config: maskConfig(source.config) } });
+});
+
+/** Bulk switch: `{ enabled: true }` turns every source on without editing it. */
+export const PATCH = route("admin_sources_enable_all", async (request) => {
+  await requireAdmin();
+  const body = await readJson<{ enabled?: boolean }>(request);
+  if (body.enabled !== true) {
+    return json({ error: "Solo se puede activar todo: mandá { enabled: true }" }, { status: 400 });
+  }
+  return json(await enableAllLiveSources());
 });

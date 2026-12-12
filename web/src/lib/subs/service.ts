@@ -123,6 +123,40 @@ export async function listSubtitles(
 const subCacheDir = () => subdir("subtitles");
 
 /** Fetches a subtitle, normalizes encoding/format, and returns WebVTT. */
+const MAX_SUBTITLE_BYTES = 8_000_000;
+
+/** Stops reading at the cap instead of buffering whatever the origin sends. */
+export async function readBytesCapped(res: Response, maxBytes: number): Promise<Uint8Array> {
+  const declared = Number(res.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    await res.body?.cancel().catch(() => undefined);
+    throw new Error("Subtítulo demasiado grande");
+  }
+  if (!res.body) return new Uint8Array(0);
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      total += value.byteLength;
+      if (total > maxBytes) throw new Error("Subtítulo demasiado grande");
+      chunks.push(value);
+    }
+  } finally {
+    await reader.cancel().catch(() => undefined);
+  }
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return merged;
+}
+
 export async function fetchSubtitleAsVtt(
   url: string,
   options: { headers?: Record<string, string>; referer?: string } = {},
@@ -140,8 +174,7 @@ export async function fetchSubtitleAsVtt(
   if (options.referer) headers.referer = options.referer;
   const { res } = await fetchUpstream(url, { headers, timeoutMs: 15000 });
   if (!res.ok) throw new Error(`El subtítulo respondió ${res.status}`);
-  const buffer = new Uint8Array(await res.arrayBuffer());
-  if (buffer.byteLength > 8_000_000) throw new Error("Subtítulo demasiado grande");
+  const buffer = await readBytesCapped(res, MAX_SUBTITLE_BYTES);
   const text = decodeSubtitle(buffer);
   const vtt = toVtt(text, detectFormat(res.headers.get("content-type") ?? "", url));
   try {
@@ -195,6 +228,9 @@ export async function audioSync(
     // window in 23 s once and in 181 s the next time. This is an explicit
     // user action with a spinner, so it gets room instead of a false failure.
     signal: AbortSignal.timeout(300_000),
+  }).catch(() => {
+    // The sidecar runs on a machine that can be off: say that, not "Error interno".
+    throw new UpstreamError("El sincronizador por audio no responde (¿la máquina que lo corre está apagada?).", 503);
   });
   if (!res.ok) {
     // Surface what the sidecar said. A bare status turned every cause —

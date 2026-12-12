@@ -1,4 +1,4 @@
-import { AddonSetupRequired, getStreams, type RawAddonStream } from "../addons";
+import { AddonRateLimited, AddonSetupRequired, getStreams, type RawAddonStream } from "../addons";
 import { signRelayUrl, signStreamUrl, sanitizeHeaders } from "../stream-token";
 import { mapLimit } from "../http";
 import { logger } from "../logger";
@@ -6,6 +6,7 @@ import { getChannelById, getLiveSource, normalizeChannelName, relatedChannels } 
 import { probeSource } from "./probe";
 import { relayAvailable } from "./relay";
 import { rankProbes } from "./rank";
+import { untilFirstOk } from "./first-ok";
 import type { Channel, PlaySource, ProbeResult } from "./types";
 
 export interface LiveSession {
@@ -62,12 +63,15 @@ function addonCandidates(
   return candidates;
 }
 
+/** How long one fresh answer from the live addon is shared inside a process. */
+export const LIVE_REUSE_MS = 20_000;
+
 async function resolveAddonChannel(channel: Channel): Promise<Candidate[]> {
   if (!channel.addon) return [];
   const source = await getLiveSource(channel.sourceId);
   if (!source) throw new Error("Fuente de addon no encontrada");
   const ref = { id: channel.sourceId, name: channel.sourceName, url: source.url, kind: "live" as const };
-  const streams = await getStreams(ref, channel.addon.type, channel.addon.itemId, { fresh: true });
+  const streams = await getStreams(ref, channel.addon.type, channel.addon.itemId, { fresh: true, reuseMs: LIVE_REUSE_MS });
   return addonCandidates(channel, source, streams);
 }
 
@@ -79,12 +83,19 @@ export async function buildLiveSession(channelId: string, maxSources = 6): Promi
   let setupRequired: AddonSetupRequired | null = null;
   let candidates: Candidate[] = [];
 
+  const started = Date.now();
   if (channel.addon) {
     try {
       candidates = await resolveAddonChannel(channel);
     } catch (error) {
       if (error instanceof AddonSetupRequired) setupRequired = error;
-      notes.push(error instanceof AddonSetupRequired ? "La fuente necesita actualizar su configuración" : "El addon de vivo no respondió");
+      notes.push(
+        error instanceof AddonSetupRequired
+          ? "La fuente necesita actualizar su configuración"
+          : error instanceof AddonRateLimited
+            ? `El proveedor de canales pidió esperar: hubo demasiados pedidos seguidos. Probá de nuevo en ${error.waitMinutes} min.`
+            : "El addon de vivo no respondió",
+      );
       logger.warn("addon_live_resolve_failed", { channelId, error });
     }
   }
@@ -125,6 +136,11 @@ export async function buildLiveSession(channelId: string, maxSources = 6): Promi
 
   if (list.length === 0) {
     if (setupRequired) throw setupRequired;
+    // An addon channel has no fixed URLs: when its addon failed, "no sources
+    // configured" sent people to the panel for a problem a retry fixes.
+    if (channel.addon && notes.includes("El addon de vivo no respondió")) {
+      throw new Error("La fuente de este canal no respondió. Probá de nuevo en unos segundos.");
+    }
     throw new Error("Este canal no tiene fuentes configuradas");
   }
 
@@ -137,23 +153,36 @@ export async function buildLiveSession(channelId: string, maxSources = 6): Promi
       timeoutMs,
     });
 
-  let probes = await mapLimit(list, 4, async (candidate) => ({
-    candidate,
-    probe: await probe(candidate, 7000),
-  }));
+  const resolvedAt = Date.now();
+  // Every candidate at once with one generous budget; the first good answer
+  // wins (see first-ok.ts). A slow restreamer gets 15 s, more than the old
+  // 7 s first round, without making a fast one wait for it.
+  const first = await untilFirstOk(
+    list,
+    async (candidate) => ({ candidate, probe: await probe(candidate, 15_000) }),
+    (entry) => entry.probe.ok,
+  );
+  let probes = first.done.map((entry) => entry.result);
 
-  // A restreamer that has just been woken up (or that throttles a burst of
-  // parallel requests) fails the whole first batch with a timeout. Retrying one
-  // at a time with a longer budget recovers that case instead of telling the
-  // viewer the channel is down.
-  if (!probes.some((entry) => entry.probe.ok)) {
+  // A restreamer that throttles a burst of parallel requests fails the whole
+  // round quickly. Only then retry one at a time: after a round that already
+  // ran out its 15 s, another 12 s per candidate would only add waiting.
+  const roundMs = Date.now() - resolvedAt;
+  if (!probes.some((entry) => entry.probe.ok) && probes.length > 0 && roundMs < 8000) {
     logger.info("live_session_probe_retry", { channelId, candidates: probes.length });
-    const retried = await mapLimit(list, 1, async (candidate) => ({
-      candidate,
-      probe: await probe(candidate, 12_000),
+    const retried = await mapLimit(probes, 1, async (entry) => ({
+      candidate: entry.candidate,
+      probe: await probe(entry.candidate, 12_000),
     }));
     probes = retried.map((entry, index) => (entry.probe.ok ? entry : probes[index] ?? entry));
   }
+
+  logger.info("live_session_timing", {
+    channelId,
+    resolveMs: resolvedAt - started,
+    probeMs: Date.now() - resolvedAt,
+    candidates: list.length,
+  });
 
   const sorted = rankProbes(probes);
   const ok = sorted.filter((entry) => entry.probe.ok);
@@ -244,7 +273,7 @@ function rejectionNote(probes: ProbeResult[]): string {
     return `La fuente devolvió ${probes.length} entrada(s) que no son video reproducible: es agenda, no señal`;
   }
   if (dead > 0) {
-    return `${dead} de ${probes.length} fuente(s) no respondieron. Puede ser momentáneo: probá "Reanalizar"`;
+    return `${dead} de ${probes.length} fuente(s) no respondieron. Puede ser momentáneo: probá de nuevo en unos segundos`;
   }
   return `Se descartaron ${probes.length} fuente(s) por no ser video válido`;
 }

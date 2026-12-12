@@ -198,6 +198,16 @@ export function IconBall(props: IconProps) {
   );
 }
 
+/** The Fubol mark: a ball whose centre panel is a play button. */
+export function IconFubol(props: IconProps) {
+  return (
+    <svg {...base(props)} fill="none">
+      <path d="M9.6 7.4 6.6 4.4M9.6 16.6l-3 3M16.2 12h4.3" />
+      <path d="M9.9 7.3c-.5-.3-1.1 0-1.1.6v8.2c0 .6.6.9 1.1.6l7-4.1c.5-.3.5-.9 0-1.2Z" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
 export function IconTv(props: IconProps) {
   return (
     <svg {...base(props)}>

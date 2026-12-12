@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import LetterboxdSettings from "./LetterboxdSettings";
 import type { AddonRow, AddonKind } from "@/lib/vod/store";
 import type { LiveSourceKind } from "@/lib/live/types";
 import {
@@ -417,6 +418,19 @@ export default function AdminPanel({ initialTab = "links" }: { initialTab?: Admi
     }
   };
 
+  const enableAllSources = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await request("/api/admin/sources", { method: "PATCH", body: JSON.stringify({ enabled: true }) });
+      await refresh("sources");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "No se pudieron activar");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const removeSource = async (source: AdminSource) => {
     if (!window.confirm(`¿Eliminar la fuente “${source.name}”?`)) return;
     setBusy(true);
@@ -788,7 +802,14 @@ export default function AdminPanel({ initialTab = "links" }: { initialTab?: Admi
                 <h2>Fuentes de vivo</h2>
                 <p>Se prueban en paralelo al abrir un canal; gana la de menor delay.</p>
               </div>
-              <span className="tag">{sources?.length ?? 0} configuradas</span>
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                {sources?.some((source) => !source.enabled) && (
+                  <button className="btn btn-ghost btn-xs" onClick={() => void enableAllSources()} disabled={busy}>
+                    Activar todas
+                  </button>
+                )}
+                <span className="tag">{sources?.length ?? 0} configuradas</span>
+              </div>
             </div>
             <div className="data-list">
               {sources === null ? (
@@ -997,6 +1018,7 @@ export default function AdminPanel({ initialTab = "links" }: { initialTab?: Admi
 
       {tab === "addons" && (
         <div className="admin-grid">
+          <LetterboxdSettings />
           <section className="panel">
             <div className="panel-head">
               <div>

@@ -13,7 +13,10 @@ interface Entry {
   expiresAt: number;
 }
 
-const MAX_ENTRIES = 400;
+// The home sweep alone writes about 300 entries (48 titles times the addons).
+// With a 400 cap it pushed the 30-minute manifests out, and the next request
+// paid for them again.
+const MAX_ENTRIES = 2000;
 const store = new Map<string, Entry>();
 
 function evict(): void {
@@ -22,7 +25,8 @@ function evict(): void {
   for (const [key, entry] of store) {
     if (entry.expiresAt <= now) store.delete(key);
   }
-  // Map keeps insertion order: drop the oldest entries until under the cap.
+  // Map keeps insertion order and a read moves its entry to the end, so the
+  // front holds what nobody has asked for the longest.
   for (const key of store.keys()) {
     if (store.size <= MAX_ENTRIES) break;
     store.delete(key);
@@ -36,6 +40,9 @@ export function cacheGet<T>(key: string): T | undefined {
     store.delete(key);
     return undefined;
   }
+  // Least recently used, not oldest written.
+  store.delete(key);
+  store.set(key, entry);
   return structuredClone(entry.value) as T;
 }
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import Player, { type PlayerSource, type PlayerSubtitle } from "./Player";
 import { IconAlert, IconRefresh, IconSpark } from "./icons";
@@ -49,8 +49,18 @@ export default function LiveWatch({ channelId }: { channelId: string }) {
             signal: controller.signal,
             cache: "no-store",
           });
-          const body = (await response.json()) as SessionResponse & { error?: string; code?: string; configureUrl?: string };
+          // A gateway timeout answers with an HTML page, not JSON.
+          const body = (await response.json().catch(() => null)) as
+            | (SessionResponse & { error?: string; code?: string; configureUrl?: string })
+            | null;
           if (cancelled) return;
+          if (!body) {
+            throw new Error(
+              response.status >= 500
+                ? "El servidor tardó demasiado en abrir el canal. Probá de nuevo en unos segundos."
+                : "No se pudo abrir el canal",
+            );
+          }
           if (body.code === "source_setup_required" && body.configureUrl) {
             try {
               const url = new URL(body.configureUrl);
@@ -85,6 +95,25 @@ export default function LiveWatch({ channelId }: { channelId: string }) {
   }, [channelId, nonce]);
 
   const retry = useCallback(() => setNonce((value) => value + 1), []);
+
+  // When the player runs out of sources it asks for a new session by itself.
+  // Bounded, so a channel that is really down ends in the error screen instead
+  // of asking the provider for ever: 4 tries in 10 minutes, 20 s apart.
+  const refreshes = useRef<number[]>([]);
+  const refreshSession = useCallback(() => {
+    const now = Date.now();
+    const recent = refreshes.current.filter((at) => now - at < 10 * 60_000);
+    if (recent.length >= 4 || (recent.length > 0 && now - recent[recent.length - 1]! < 20_000)) {
+      refreshes.current = recent;
+      return false;
+    }
+    refreshes.current = [...recent, now];
+    setNonce((value) => value + 1);
+    return true;
+  }, []);
+  useEffect(() => {
+    refreshes.current = [];
+  }, [channelId]);
 
   if (loading) {
     return (
@@ -149,6 +178,7 @@ export default function LiveWatch({ channelId }: { channelId: string }) {
         subtitle={`${data.channel.group} · ${data.channel.sourceName}`}
         storageKey={`live:${channelId}`}
         subtitles={subtitles}
+        onExhausted={refreshSession}
         autoPlay
       />
 

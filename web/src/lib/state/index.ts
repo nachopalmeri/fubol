@@ -84,28 +84,61 @@ async function seed(version: string | null): Promise<StateDoc> {
   return seeding;
 }
 
-export async function readState(force = false): Promise<StateDoc> {
-  if (!force && memo && Date.now() - memo.at < MEMO_MS) return structuredClone(memo.doc);
+/**
+ * The document together with the backend version it was read at. A write has
+ * to carry that exact version: taking it from `memo` at write time would use
+ * whatever another mutation stored in the meantime and overwrite its change.
+ */
+async function readVersioned(force = false): Promise<{ doc: StateDoc; version: string | null }> {
+  if (!force && memo && Date.now() - memo.at < MEMO_MS) {
+    return { doc: structuredClone(memo.doc), version: memo.version };
+  }
   const { doc, version } = await readBackend();
-  if (!doc) return structuredClone(await seed(version));
+  if (!doc) {
+    const seeded = structuredClone(await seed(version));
+    return { doc: seeded, version: memo?.version ?? null };
+  }
   memo = { doc, version, at: Date.now() };
-  return structuredClone(doc);
+  return { doc: structuredClone(doc), version };
+}
+
+export async function readState(force = false): Promise<StateDoc> {
+  return (await readVersioned(force)).doc;
+}
+
+/**
+ * Mutations of one instance run one after the other. Without this, two of them
+ * read the same copy and the second write drops what the first one saved (a
+ * progress save could erase a family link created in the same second). SQLite
+ * has no version check at all, so this queue is its only protection.
+ */
+let queue: Promise<unknown> = Promise.resolve();
+
+function enqueue<T>(task: () => Promise<T>): Promise<T> {
+  const run = queue.then(task, task);
+  queue = run.catch(() => undefined);
+  return run;
 }
 
 /**
  * Apply `fn` to the state and persist it. The callback may be async (it can
  * inspect the channel cache, for example) and its return value is passed back.
  */
-export async function mutateState<T>(fn: (doc: StateDoc) => T | Promise<T>): Promise<T> {
+export function mutateState<T>(fn: (doc: StateDoc) => T | Promise<T>): Promise<T> {
+  return enqueue(() => mutateNow(fn));
+}
+
+async function mutateNow<T>(fn: (doc: StateDoc) => T | Promise<T>): Promise<T> {
   const attempts = blobStorageEnabled() ? 5 : 2;
   let lastError: unknown = null;
   for (let attempt = 0; attempt < attempts; attempt++) {
-    const current = await readState(attempt > 0);
-    const next = structuredClone(current);
+    // Always from the backend: the memo may be seconds old and another
+    // instance may have written since.
+    const { doc: next, version: readVersion } = await readVersioned(true);
     const result = await fn(next);
     next.version = 1;
     try {
-      const version = await writeBackend(next, memo?.version ?? null);
+      const version = await writeBackend(next, readVersion);
       memo = { doc: next, version, at: Date.now() };
       return result;
     } catch (error) {

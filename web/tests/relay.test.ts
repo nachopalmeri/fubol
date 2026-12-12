@@ -113,7 +113,7 @@ describe("local compatibility relay", () => {
     });
     expect(url).toMatch(/^\/api\/relay\/[^/]+\/index\.m3u8$/);
     const token = url.split("/")[3];
-    const payload = verifyStreamToken(token);
+    const payload = verifyStreamToken(token, "relay");
     expect(payload?.u).toBe("https://example.test/private/live.m3u8");
     expect(payload?.d).toBe("720");
     expect(payload?.k).toBe("live");

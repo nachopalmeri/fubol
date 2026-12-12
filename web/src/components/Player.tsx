@@ -6,6 +6,7 @@ import type HlsType from "hls.js";
 import LearningPanel from "./LearningPanel";
 import { cuesToVtt, parseCues } from "@/lib/subs/format";
 import { describeSync } from "@/lib/subs/describe";
+import { nearbyCues, offsetFromHeard, type TapCandidate } from "@/lib/subs/tap-sync";
 import {
   IconAlert,
   IconChevronDown,
@@ -91,6 +92,11 @@ interface Props {
   autoPlay?: boolean;
   onEnded?: () => void;
   onSourceChange?: (source: PlayerSource) => void;
+  /**
+   * Live only: every source of this session failed. The owner can ask for a
+   * fresh session (new signed URLs, new probes) and returns true when it does.
+   */
+  onExhausted?: () => boolean;
   /** Position report, so the app can remember where this viewer stopped. */
   onProgress?: (position: number, duration: number) => void;
   /** Where the family left off, when the page was opened from that list. */
@@ -115,6 +121,8 @@ export type Status = "loading" | "playing" | "paused" | "error" | "switching";
 const START_BUDGET_MS = { direct: 20_000, p2p: 50_000 } as const;
 /** A film that was playing and stays buffering this long moves on. */
 const VOD_STALL_MS = 30_000;
+/** How often the position goes to the shared history ("seguir viendo"). */
+const SHARED_PROGRESS_MS = 15_000;
 /** After this, the loading screen offers to skip to another source. */
 const OFFER_SKIP_MS = 6_000;
 type Panel = "settings" | "subs" | "quality" | null;
@@ -159,6 +167,7 @@ export default function Player({
   onEnded,
   onSourceChange,
   onProgress,
+  onExhausted,
   resumeFrom = 0,
   alignments = [],
   pick,
@@ -174,6 +183,8 @@ export default function Player({
   const retriesRef = useRef(0);
   const soloRetryAtRef = useRef(0);
   const lastProgressRef = useRef(Date.now());
+  const lastSharedSaveRef = useRef(0);
+  const lastPositionRef = useRef({ position: 0, duration: 0, sent: -1 });
   const hideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const stallTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastTapRef = useRef<{ at: number; x: number }>({ at: 0, x: 0 });
@@ -186,6 +197,10 @@ export default function Player({
   onSourceChangeRef.current = onSourceChange;
   const onProgressRef = useRef(onProgress);
   onProgressRef.current = onProgress;
+  const onExhaustedRef = useRef(onExhausted);
+  onExhaustedRef.current = onExhausted;
+  /** When the frozen picture was last nudged back to the live edge. */
+  const softRecoveryAtRef = useRef(0);
 
   const [sourceIndex, setSourceIndex] = useState(0);
   const [retryNonce, setRetryNonce] = useState(0);
@@ -286,13 +301,21 @@ export default function Player({
     hideTimerRef.current = null;
   };
 
+  // An open menu keeps the controls up: hiding them under it made the next
+  // tap land on the picture, which closed the menu mid-choice.
+  const panelOpenRef = useRef(false);
+  panelOpenRef.current = panel !== null;
   const revealControls = useCallback(() => {
     setControls(true);
     clearHideTimer();
     hideTimerRef.current = setTimeout(() => {
-      if (videoRef.current && !videoRef.current.paused) setControls(false);
+      if (videoRef.current && !videoRef.current.paused && !panelOpenRef.current) setControls(false);
     }, 3200);
   }, []);
+  // Closing the menu starts the usual countdown again.
+  useEffect(() => {
+    if (panel === null) revealControls();
+  }, [panel, revealControls]);
 
   const failover = useRef<(reason: string) => void>(() => undefined);
   failover.current = (reason: string) => {
@@ -319,6 +342,14 @@ export default function Player({
       setError(reason);
       setSourceIndex(next);
       onSourceChangeRef.current?.(sourcesRef.current[next]!);
+      return;
+    }
+    // The URLs of this session are signed and probed once, when the channel
+    // opens. When all of them have failed, a new session finds what is alive
+    // now, which beats going round the same dead list.
+    if (mode === "live" && onExhaustedRef.current?.()) {
+      setStatus("switching");
+      setError(reason);
       return;
     }
     if (total > 1) {
@@ -599,6 +630,24 @@ export default function Player({
       const video = videoRef.current;
       if (!video || video.paused || status === "switching" || status === "error") return;
       if (Date.now() - lastProgressRef.current > 10_000) {
+        // First the cheap fix: a frozen live picture is usually a gap in the
+        // buffer or a player that fell out of the window. Jumping to the live
+        // edge and loading again fixes that without losing the source. It
+        // gets one try a minute; if the picture is still frozen, switch.
+        const hls = hlsRef.current;
+        if (hls && Date.now() - softRecoveryAtRef.current > 60_000) {
+          softRecoveryAtRef.current = Date.now();
+          lastProgressRef.current = Date.now() - 4_000;
+          try {
+            const edge = hls.liveSyncPosition;
+            if (typeof edge === "number" && Number.isFinite(edge)) video.currentTime = edge;
+            hls.startLoad();
+            void video.play().catch(() => undefined);
+            return;
+          } catch {
+            // fall through to the switch
+          }
+        }
         lastProgressRef.current = Date.now();
         failover.current("La señal se congeló");
       }
@@ -769,10 +818,10 @@ export default function Player({
 
   /** A person's adjustment: kept on this device and shared with the house. */
   const manualSaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const nudgeOffset = (deltaMs: number) => {
+  const nudgeOffset = (deltaMs: number) => setManualOffset(Math.round((offsetMs + deltaMs) / 100) * 100);
+  const setManualOffset = (next: number) => {
     if (!activeSubtitle || !source) return;
     const track = activeSubtitle;
-    const next = Math.round((offsetMs + deltaMs) / 100) * 100;
     setOffsetMs(next);
     setSyncMethod("manual");
     try {
@@ -792,6 +841,64 @@ export default function Player({
       }).catch(() => undefined);
     }, 1200);
   };
+
+  /**
+   * "Tap the line when you hear it": the old Stremio way, and the one anybody
+   * understands without knowing what an offset is.
+   */
+  const [tapLines, setTapLines] = useState<TapCandidate[] | null>(null);
+
+  /**
+   * Only Spanish and whatever is on screen by default: twenty languages in a
+   * phone-sized list bury the two that matter (Stremio did the same, #1539).
+   */
+  const [allSubLangs, setAllSubLangsState] = useState(false);
+  useEffect(() => {
+    try {
+      setAllSubLangsState(localStorage.getItem("fubol:allsublangs") === "1");
+    } catch {
+      // storage may be disabled
+    }
+  }, []);
+  const setAllSubLangs = (value: boolean) => {
+    setAllSubLangsState(value);
+    try {
+      localStorage.setItem("fubol:allsublangs", value ? "1" : "0");
+    } catch {
+      // storage may be disabled
+    }
+  };
+  const keptLangs = new Set(["es", activeSubtitle?.lang].filter(Boolean));
+  const otherLangCount = subtitles.filter((track) => !keptLangs.has(track.lang)).length;
+  // With nothing in Spanish, hiding the rest would leave an empty list.
+  const filterLangs = !allSubLangs && otherLangCount < subtitles.length;
+  const shownSubtitles = filterLangs ? subtitles.filter((track) => keptLangs.has(track.lang)) : subtitles;
+  const hiddenSubtitleCount = subtitles.length - shownSubtitles.length;
+  const openTapSync = () => {
+    const video = videoRef.current;
+    const raw = activeSubtitle ? vttCacheRef.current.get(activeSubtitle.id) : undefined;
+    if (!video || raw === undefined) {
+      setSyncMsg("El subtítulo todavía se está cargando, probá en un segundo.");
+      return;
+    }
+    const lines = nearbyCues(parseCues(raw), video.currentTime * 1000, offsetMs);
+    if (lines.length === 0) {
+      setSyncMsg("No hay frases cerca de este momento. Avanzá hasta una escena con diálogo.");
+      return;
+    }
+    setSyncMsg(null);
+    setTapLines(lines);
+    if (video.paused) void video.play().catch(() => undefined);
+  };
+  const tapHeard = (line: TapCandidate) => {
+    const video = videoRef.current;
+    if (!video) return;
+    const next = offsetFromHeard(line.start, video.currentTime * 1000);
+    setManualOffset(next);
+    setTapLines(null);
+    setSyncMsg(`Listo: subtítulos corridos ${next >= 0 ? "+" : "−"}${(Math.abs(next) / 1000).toFixed(1).replace(".", ",")} s.`);
+  };
+  useEffect(() => setTapLines(null), [activeSub]);
 
   /** Drops the hand adjustment and measures again. */
   const backToAutomatic = () => {
@@ -923,6 +1030,35 @@ export default function Player({
     }
   };
 
+  const reportSharedProgress = () => {
+    // From the last position seen, not from the element: on unmount the video
+    // is already gone when this runs.
+    const last = lastPositionRef.current;
+    if (!onProgressRef.current || mode !== "vod") return;
+    if (!playedRef.current || !(last.position > 0) || last.position === last.sent) return;
+    lastSharedSaveRef.current = Date.now();
+    last.sent = last.position;
+    onProgressRef.current(last.position, last.duration);
+  };
+  const reportSharedProgressRef = useRef(reportSharedProgress);
+  reportSharedProgressRef.current = reportSharedProgress;
+
+  // The last position has to survive closing the tab, locking the phone or
+  // going back to the catalogue: none of those wait for the next 15 s tick.
+  useEffect(() => {
+    const flush = () => reportSharedProgressRef.current();
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") flush();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("pagehide", flush);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("pagehide", flush);
+      flush();
+    };
+  }, []);
+
   const onTimeUpdate = () => {
     const video = videoRef.current;
     if (!video) return;
@@ -933,6 +1069,8 @@ export default function Player({
     if (status === "loading") setStatus("playing");
     setCurrent(video.currentTime);
     if (mode === "vod") {
+      lastPositionRef.current.position = video.currentTime;
+      lastPositionRef.current.duration = video.duration || 0;
       try {
         if (Math.floor(video.currentTime) % 5 === 0) {
           localStorage.setItem(`fubol:resume:${storageKey}`, String(video.currentTime));
@@ -942,9 +1080,9 @@ export default function Player({
       }
       // The shared history is what makes "seguir viendo" work on another
       // device, so it is reported less often than the local resume key.
-      if (onProgressRef.current && Math.floor(video.currentTime) % 15 === 0) {
-        onProgressRef.current(video.currentTime, video.duration || 0);
-      }
+      // By the clock, not by the second on screen: `timeupdate` fires about
+      // four times a second, so "second % 15" sent four saves in a row.
+      if (Date.now() - lastSharedSaveRef.current >= SHARED_PROGRESS_MS) reportSharedProgress();
     }
   };
 
@@ -1056,10 +1194,31 @@ export default function Player({
   };
 
 
+  // The player takes the keyboard when it opens: with a remote or a keyboard,
+  // space, the arrows and OK work at once instead of after a click on the
+  // picture. `preventScroll` keeps the page where it is.
+  useEffect(() => {
+    containerRef.current?.focus({ preventScroll: true });
+  }, []);
+
   const onKeyDown = (event: ReactKeyboardEvent) => {
     const tag = (event.target as HTMLElement | null)?.tagName;
     if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
     switch (event.key) {
+      case "Enter":
+        // The OK button of a TV remote. On a focused control Enter already
+        // presses that control, so it only plays or pauses from the picture.
+        if (event.target !== event.currentTarget) break;
+        event.preventDefault();
+        togglePlay();
+        break;
+      case "Escape":
+        // Back out of the open menu first; the browser handles fullscreen.
+        if (panel) {
+          event.preventDefault();
+          setPanel(null);
+        }
+        break;
       case " ":
       case "k":
         event.preventDefault();
@@ -1174,6 +1333,7 @@ export default function Player({
           revealControls();
         }}
         onPause={() => {
+          reportSharedProgress();
           setStatus("paused");
           setControls(true);
         }}
@@ -1374,12 +1534,13 @@ export default function Player({
           {live && delayDetail ? <span className="edge-chip">{delayDetail}</span> : null}
 
           <button
-            className={`icon-btn ${activeSub ? "is-on" : ""}`}
+            className={`icon-btn ${activeSub ? "is-on" : ""} ${measuring ? "is-busy" : ""}`}
             onClick={() => {
               subTouchedRef.current = true;
               setPanel(subsOpen ? null : "subs");
             }}
-            aria-label="Subtítulos"
+            aria-label={measuring ? "Subtítulos (sincronizando)" : "Subtítulos"}
+            aria-busy={measuring ? true : undefined}
           >
             <IconSubs size={21} />
           </button>
@@ -1460,7 +1621,7 @@ export default function Player({
                 Desactivados
               </button>
               {subtitles.length === 0 && <p className="panel-note">No hay subtítulos para este título.</p>}
-              {subtitles.map((track) => (
+              {shownSubtitles.map((track) => (
                 <button
                   key={track.id}
                   className={`panel-item ${activeSub === track.id ? "is-active" : ""}`}
@@ -1473,6 +1634,16 @@ export default function Player({
                   {track.forced && <small>Solo carteles y diálogos en otro idioma</small>}
                 </button>
               ))}
+              {hiddenSubtitleCount > 0 && (
+                <button type="button" className="panel-item panel-item-more" onClick={() => setAllSubLangs(true)}>
+                  Ver otros idiomas ({hiddenSubtitleCount})
+                </button>
+              )}
+              {allSubLangs && otherLangCount > 0 && (
+                <button type="button" className="panel-item panel-item-more" onClick={() => setAllSubLangs(false)}>
+                  Ocultar otros idiomas
+                </button>
+              )}
             </div>
 
             {activeSub && (
@@ -1496,6 +1667,33 @@ export default function Player({
                     +1 s
                   </button>
                 </div>
+                {tapLines ? (
+                  <div className="tap-sync" role="group" aria-label="Elegí la frase que estás escuchando">
+                    <p className="panel-note">Tocá la frase <strong>justo cuando la escuchás</strong>:</p>
+                    {tapLines.map((line) => (
+                      <button
+                        key={`${line.start}-${line.text}`}
+                        type="button"
+                        className="panel-item tap-line"
+                        onClick={() => tapHeard(line)}
+                      >
+                        {line.text}
+                      </button>
+                    ))}
+                    <div className="tap-actions">
+                      <button type="button" className="btn btn-ghost btn-xs" onClick={openTapSync}>
+                        Otras frases
+                      </button>
+                      <button type="button" className="btn btn-ghost btn-xs" onClick={() => setTapLines(null)}>
+                        Cancelar
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={openTapSync}>
+                    <IconSpark size={15} /> Sincronizar con una frase
+                  </button>
+                )}
                 <p className="panel-note">
                   Si el texto aparece antes de que hablen, tocá <strong>+</strong>; si aparece tarde, <strong>−</strong>.
                   El ajuste queda guardado para esta copia en todos los dispositivos.

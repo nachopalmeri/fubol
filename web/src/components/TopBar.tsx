@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import {
-  IconBall,
+  IconFubol,
   IconFilm,
   IconHome,
   IconLogout,
@@ -68,9 +68,9 @@ export default function TopBar({ isAdmin, label }: { isAdmin: boolean; label: st
       <header className="topbar" data-scrolled={scrolled}>
         <Link href="/" className="brand" aria-label="Fubol, inicio">
           <span className="brand-mark">
-            <IconBall size={19} />
+            <IconFubol size={21} />
           </span>
-          <span className="brand-word">FUBOL</span>
+          <span className="brand-word">Fubol</span>
         </Link>
 
         <nav className="nav" aria-label="Principal">

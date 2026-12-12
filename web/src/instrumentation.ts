@@ -55,4 +55,21 @@ export async function register(): Promise<void> {
       logger.warn("catalog_warm_failed", { error });
     }
   })();
+
+  // Same for the live channels on the home server: the slow sports addons
+  // take ~40 s to list cold, and afterwards the list refreshes behind the
+  // scenes (see loadChannels). Not on serverless, where every cold instance
+  // would fire the whole burst at those origins again.
+  if (!serverless) {
+    void (async () => {
+      try {
+        const { getAllChannels } = await import("./lib/live/sources");
+        const started = Date.now();
+        const channels = await getAllChannels();
+        logger.info("live_channels_warm", { channels: channels.length, ms: Date.now() - started });
+      } catch (error) {
+        logger.warn("live_channels_warm_failed", { error });
+      }
+    })();
+  }
 }

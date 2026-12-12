@@ -1,3 +1,4 @@
+import { genreEs } from "./genres";
 import type { AddonMetaPreview } from "@/lib/addons";
 import type { HeroItem } from "@/components/HeroCarousel";
 
@@ -35,7 +36,7 @@ export function heroItemsFrom(metas: AddonMetaPreview[], limit = 5): HeroItem[] 
         : meta.type === "series"
           ? "Serie"
           : "Película",
-      meta: [meta.releaseInfo, meta.imdbRating, meta.genres?.slice(0, 2).join(" · "), meta.runtime],
+      meta: [meta.releaseInfo, meta.imdbRating, meta.genres?.slice(0, 2).map(genreEs).join(" · "), meta.runtime],
       href,
       playLabel: meta.playableId ? "Reproducir" : "Ver título",
       secondaryHref: meta.type === "series" ? "/series" : "/peliculas",

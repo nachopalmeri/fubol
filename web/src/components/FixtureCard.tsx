@@ -1,9 +1,9 @@
 import Link from "next/link";
 import type { CSSProperties } from "react";
 import type { Fixture, FixtureMatch } from "@/lib/live/fixtures";
-import { formatKickoff, formatKickoffTime } from "@/lib/live/fixtures";
-import type { Channel } from "@/lib/live/types";
-import { IconPlay, IconTv } from "./icons";
+import { currentStatus, formatKickoff, formatKickoffTime } from "@/lib/live/fixtures";
+import { officialOptions } from "@/lib/live/official";
+import { IconPlay } from "./icons";
 
 function initials(name: string): string {
   const clean = name
@@ -23,12 +23,6 @@ function hue(name: string): number {
   return value;
 }
 
-function statusLabel(fixture: Fixture): { text: string; tone: string } {
-  if (fixture.status === "live") return { text: "EN VIVO", tone: "live" };
-  if (fixture.status === "finished") return { text: "FINAL", tone: "muted" };
-  return { text: "PRÓXIMO", tone: "scheduled" };
-}
-
 export function TeamBadge({ name, size = "md" }: { name: string; size?: "sm" | "md" | "lg" }) {
   return (
     <span
@@ -41,99 +35,170 @@ export function TeamBadge({ name, size = "md" }: { name: string; size?: "sm" | "
   );
 }
 
-function ChannelButtons({ channels, compact, inferred }: { channels: Channel[]; compact?: boolean; inferred?: boolean }) {
-  if (channels.length === 0) {
-    return <span className="fixture-nosignal">Sin señal configurada</span>;
-  }
-  return (
-    <div className="channel-buttons">
-      {channels.slice(0, compact ? 2 : 3).map((channel) => (
-        <Link
-          key={channel.id}
-          href={`/watch/live/${channel.id}`}
-          className="btn btn-primary btn-xs"
-          title={`${channel.name} · ${channel.sourceName}`}
-        >
-          <IconPlay size={13} />
-          {channel.name.length > 18 ? `${channel.name.slice(0, 17)}…` : channel.name}
-        </Link>
-      ))}
-      {channels.length > (compact ? 2 : 3) && (
-        <span className="fixture-more">+{channels.length - (compact ? 2 : 3)}</span>
-      )}
-      {inferred && <span className="fixture-inferred" title="El calendario no informa el canal; se deduce por el torneo.">señal probable</span>}
-    </div>
-  );
+/** The club crest when the feed has one; initials on a colour otherwise. */
+export function Crest({ name, src, size = "md" }: { name: string; src?: string; size?: "sm" | "md" | "lg" | "xl" }) {
+  if (!src) return <TeamBadge name={name} size={size === "xl" ? "lg" : size} />;
+  return <img className={`crest crest-${size}`} src={src} alt="" loading="lazy" referrerPolicy="no-referrer" />;
 }
 
-export default function FixtureCard({
-  match,
-  variant = "card",
-}: {
-  match: FixtureMatch;
-  variant?: "card" | "row" | "hero";
-}) {
+function StatusLabel({ fixture }: { fixture: Fixture }) {
+  const status = currentStatus(fixture);
+  if (status === "live") {
+    return <span className="live-tag">EN VIVO{fixture.clock ? ` · ${fixture.clock}` : ""}</span>;
+  }
+  if (status === "finished") return <span className="fx-muted">Final</span>;
+  if (status === "postponed") return <span className="fx-muted">Postergado</span>;
+  return <span className="fx-muted">{formatKickoff(fixture.kickoff)}</span>;
+}
+
+/**
+ * What the card offers: the best channel, or where to watch it legally, or a
+ * plain note. Never a dead button.
+ */
+function WatchAction({ match, size = "md" }: { match: FixtureMatch; size?: "md" | "sm" }) {
   const { fixture, channels, inferred } = match;
-  const status = statusLabel(fixture);
-  const time = formatKickoff(fixture.kickoff);
+  const first = channels[0];
+  if (first) {
+    return (
+      <div className="fx-actions">
+        <Link
+          href={`/watch/live/${first.id}`}
+          className={`btn btn-primary${size === "sm" ? " btn-sm" : " fx-watch"}`}
+          title={`${first.name} · ${first.sourceName}`}
+        >
+          <IconPlay size={size === "sm" ? 13 : 15} /> Ver
+        </Link>
+        {(channels.length > 1 || inferred) && (
+          <span
+            className="fx-note"
+            title={inferred ? "El calendario no informa el canal; se deduce por el torneo." : undefined}
+          >
+            {inferred ? "señal probable" : `+${channels.length - 1} señal${channels.length > 2 ? "es" : ""}`}
+          </span>
+        )}
+      </div>
+    );
+  }
+  // A result needs no "sin señal": there is nothing left to watch.
+  if (currentStatus(fixture) === "finished") return null;
+  const official = officialOptions(fixture);
+  if (official.length > 0) {
+    return (
+      <div className="fx-actions">
+        {official.map((option) => (
+          <a
+            key={option.name}
+            href={option.url}
+            target="_blank"
+            rel="noreferrer"
+            className="btn btn-ghost btn-sm"
+            title={`Abrir ${option.name} (sitio oficial)`}
+          >
+            {option.name} <span aria-hidden>↗</span>
+          </a>
+        ))}
+      </div>
+    );
+  }
+  return <span className="fx-note">Sin señal en Fubol</span>;
+}
+
+function sideScore(fixture: Fixture, side: "home" | "away"): string | undefined {
+  if (!fixture.score) return undefined;
+  const [home, away] = fixture.score.split("-");
+  return side === "home" ? home : away;
+}
+
+function hasStarted(fixture: Fixture): boolean {
+  return currentStatus(fixture) !== "scheduled" && Boolean(fixture.score);
+}
+
+export default function FixtureCard({ match, variant = "card" }: { match: FixtureMatch; variant?: "card" | "row" }) {
+  const { fixture } = match;
+  const started = hasStarted(fixture);
 
   if (variant === "row") {
+    const status = currentStatus(fixture);
     return (
-      <article className="fixture-row">
-        <div className="fixture-row-time">
-          <span className={`status-dot status-${status.tone}`} />
-          <time dateTime={new Date(fixture.kickoff).toISOString()} title={time}>
-            {formatKickoffTime(fixture.kickoff)}
-          </time>
+      <article className="fx-row">
+        <div className="fx-row-time">
+          {status === "live" ? (
+            <span className="live-tag">VIVO</span>
+          ) : status === "finished" ? (
+            <span className="fx-muted">Final</span>
+          ) : (
+            <time dateTime={new Date(fixture.kickoff).toISOString()}>{formatKickoffTime(fixture.kickoff)}</time>
+          )}
         </div>
-        <div className="fixture-row-teams">
-          <strong>{fixture.home}</strong>
-          <span className="vs">vs</span>
-          <strong>{fixture.away}</strong>
+        <div className="fx-row-teams">
+          {(["home", "away"] as const).map((side) => (
+            <span key={side} className="fx-row-team">
+              <Crest name={fixture[side]} src={side === "home" ? fixture.homeLogo : fixture.awayLogo} size="sm" />
+              <span className="fx-row-name">{fixture[side]}</span>
+              {started && <b>{sideScore(fixture, side)}</b>}
+            </span>
+          ))}
+          <span className="fx-row-league">{fixture.league}</span>
         </div>
-        <div className="fixture-row-competition">{fixture.league}</div>
-        <ChannelButtons channels={channels} compact inferred={inferred} />
+        <WatchAction match={match} size="sm" />
       </article>
     );
   }
 
   return (
-    <article className={`fixture-card fixture-${variant}`}>
-      <header className="fixture-head">
-        <span className="fixture-league">{fixture.league}</span>
-        <span className={`status-pill status-${status.tone}`}>
-          {status.tone === "live" && <i className="live-dot" />} {status.text}
-        </span>
+    <article className="fx-card">
+      <header className="fx-head">
+        <span className="fx-league">{fixture.league}</span>
+        <StatusLabel fixture={fixture} />
       </header>
-
-      <div className="fixture-teams">
-        <div className="fixture-team">
-          <TeamBadge name={fixture.home} size="lg" />
+      <div className="fx-teams">
+        <div className="fx-team">
+          <Crest name={fixture.home} src={fixture.homeLogo} size="lg" />
           <span>{fixture.home}</span>
         </div>
-        <div className="fixture-vs">
-          {fixture.score ? <strong>{fixture.score}</strong> : <span>VS</span>}
+        <div className="fx-score">
+          {started
+            ? fixture.score?.replace("-", " – ")
+            : fixture.source === "channel"
+              ? "vs"
+              : formatKickoffTime(fixture.kickoff)}
         </div>
-        <div className="fixture-team fixture-team-away">
-          <TeamBadge name={fixture.away} size="lg" />
+        <div className="fx-team">
+          <Crest name={fixture.away} src={fixture.awayLogo} size="lg" />
           <span>{fixture.away}</span>
         </div>
       </div>
+      <WatchAction match={match} />
+    </article>
+  );
+}
 
-      <footer className="fixture-foot">
-        <div className="fixture-when">
-          <time dateTime={new Date(fixture.kickoff).toISOString()}>{time}</time>
-          <span className="tz">hora argentina</span>
-        </div>
-        <ChannelButtons channels={channels} inferred={inferred} />
-      </footer>
-
-      {fixture.tv && fixture.tv.length > 0 && (
-        <div className="fixture-tv">
-          <IconTv size={13} />
-          {fixture.tv.slice(0, 3).join(" · ")}
-        </div>
-      )}
+/** "Tu equipo": the family club's next match, front and centre. */
+export function TeamSpotlight({ match }: { match: FixtureMatch }) {
+  const { fixture } = match;
+  const live = currentStatus(fixture) === "live";
+  return (
+    <article className="fx-spotlight">
+      <div className="fx-spot-crests" aria-hidden>
+        <Crest name={fixture.home} src={fixture.homeLogo} size="xl" />
+        <span className="fx-muted">{live && fixture.score ? fixture.score.replace("-", " – ") : "vs"}</span>
+        <Crest name={fixture.away} src={fixture.awayLogo} size="xl" />
+      </div>
+      <div className="fx-spot-copy">
+        <span className="fx-spot-meta">
+          {live && <span className="live-tag">EN VIVO{fixture.clock ? ` · ${fixture.clock}` : ""}</span>}
+          {fixture.league}
+          {live ? "" : ` · ${formatKickoff(fixture.kickoff)}`}
+          {fixture.venue ? ` · ${fixture.venue}` : ""}
+        </span>
+        <h3>
+          {fixture.home} vs {fixture.away}
+        </h3>
+        {match.channels.length === 0 && officialOptions(fixture).length > 0 && (
+          <p className="fx-muted">Fubol no tiene esta señal. Miralo en la app oficial:</p>
+        )}
+        <WatchAction match={match} />
+      </div>
     </article>
   );
 }
