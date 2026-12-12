@@ -1,4 +1,4 @@
-import { AddonSetupRequired, getStreams, type RawAddonStream } from "../addons";
+import { AddonRateLimited, AddonSetupRequired, getStreams, type RawAddonStream } from "../addons";
 import { signRelayUrl, signStreamUrl, sanitizeHeaders } from "../stream-token";
 import { mapLimit } from "../http";
 import { logger } from "../logger";
@@ -63,12 +63,15 @@ function addonCandidates(
   return candidates;
 }
 
+/** How long one fresh answer from the live addon is shared inside a process. */
+export const LIVE_REUSE_MS = 20_000;
+
 async function resolveAddonChannel(channel: Channel): Promise<Candidate[]> {
   if (!channel.addon) return [];
   const source = await getLiveSource(channel.sourceId);
   if (!source) throw new Error("Fuente de addon no encontrada");
   const ref = { id: channel.sourceId, name: channel.sourceName, url: source.url, kind: "live" as const };
-  const streams = await getStreams(ref, channel.addon.type, channel.addon.itemId, { fresh: true });
+  const streams = await getStreams(ref, channel.addon.type, channel.addon.itemId, { fresh: true, reuseMs: LIVE_REUSE_MS });
   return addonCandidates(channel, source, streams);
 }
 
@@ -86,7 +89,13 @@ export async function buildLiveSession(channelId: string, maxSources = 6): Promi
       candidates = await resolveAddonChannel(channel);
     } catch (error) {
       if (error instanceof AddonSetupRequired) setupRequired = error;
-      notes.push(error instanceof AddonSetupRequired ? "La fuente necesita actualizar su configuración" : "El addon de vivo no respondió");
+      notes.push(
+        error instanceof AddonSetupRequired
+          ? "La fuente necesita actualizar su configuración"
+          : error instanceof AddonRateLimited
+            ? `El proveedor de canales pidió esperar: hubo demasiados pedidos seguidos. Probá de nuevo en ${error.waitMinutes} min.`
+            : "El addon de vivo no respondió",
+      );
       logger.warn("addon_live_resolve_failed", { channelId, error });
     }
   }

@@ -26,6 +26,20 @@ export function adminPassword() {
   }
 }
 
+/**
+ * Enters through a family link (`https://…/f/CODE`) exactly as a relative
+ * would, and returns the session cookie. Links with a PIN are not supported.
+ */
+export async function linkSession(linkUrl) {
+  const res = await fetch(linkUrl, { redirect: "manual", signal: AbortSignal.timeout(30_000) });
+  const cookie = (res.headers.getSetCookie?.() ?? []).map((entry) => entry.split(";")[0]).join("; ");
+  if (!cookie) {
+    const where = res.headers.get("location") ?? "";
+    throw new Error(`el link no abrió sesión (${res.status}${where.includes("codigo=") ? ", pide PIN" : where.includes("invalido") ? ", link inválido o vencido" : ""})`);
+  }
+  return { cookie };
+}
+
 /** Logs into the panel and returns the cookie header to send afterwards. */
 export async function adminSession(appUrl = APP_URL) {
   const password = adminPassword();

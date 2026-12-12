@@ -119,6 +119,21 @@ describe("matching a match to its channel", () => {
     expect(matchFixtureChannels(espn, channels).channels).toHaveLength(1);
   });
 
+  it("finds tonight's Argentine match however the provider spells it", () => {
+    const espn = fixture("Rosario Central", "River Plate", { source: "espn", league: "Liga Profesional de Fútbol" });
+    for (const name of [
+      "Rosario Central vs River Plate",
+      "River Plate vs Rosario Central",
+      "CA Rosario Central vs CA River Plate",
+      "Rosario Central vs River",
+      "Rosario Central v River Plate",
+    ]) {
+      const channels = [channel(name), channel("Boca Juniors vs Racing Club"), channel("Central Córdoba vs Platense")];
+      expect(matchFixtureChannels(espn, channels).channels.map((item) => item.name), name).toEqual([name]);
+      expect(mergeChannelFixtures([espn], [channel(name)]), name).toHaveLength(1);
+    }
+  });
+
   it("recognises the same club across spellings", () => {
     expect(sameTeam("River Plate", "CA River Plate")).toBe(true);
     expect(sameTeam("Boca Juniors", "River Plate")).toBe(false);

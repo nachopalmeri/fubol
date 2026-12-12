@@ -9,11 +9,13 @@
  *   node scripts/probe-live.mjs              # 2 canales por fuente
  *   node scripts/probe-live.mjs --per 4      # más muestra
  *   node scripts/probe-live.mjs --json
+ *   node scripts/probe-live.mjs --link https://…/f/CODIGO   # como la familia, sin contraseña
+ *   node scripts/probe-live.mjs --match "river|central"      # solo canales cuyo nombre coincide
  *
  * No imprime URLs firmadas ni credenciales. Respeta el límite de la API
  * (30 sesiones por minuto) con una pausa entre pedidos.
  */
-import { adminSession, APP_URL } from "./lib/admin.mjs";
+import { adminSession, linkSession, APP_URL as DEFAULT_APP_URL } from "./lib/admin.mjs";
 
 function arg(name, fallback) {
   const index = process.argv.indexOf(`--${name}`);
@@ -22,6 +24,9 @@ function arg(name, fallback) {
 
 const PER_SOURCE = Math.max(1, Number(arg("per", "2")) || 2);
 const AS_JSON = process.argv.includes("--json");
+const LINK = arg("link", process.env.FUBOL_LINK_URL ?? "");
+const MATCH = arg("match", "");
+const APP_URL = LINK ? new URL(LINK).origin : DEFAULT_APP_URL;
 const PAUSE_MS = 2500;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -69,11 +74,13 @@ async function playable(cookie, source) {
   return { ok: bytes > 1000, why: bytes > 1000 ? `${Math.round(bytes / 1024)} KB` : `segmento ${res.status}`, ms: Date.now() - started };
 }
 
-const { cookie } = await adminSession();
+const { cookie } = LINK ? await linkSession(LINK) : await adminSession();
 const list = await fetchText(cookie, "/api/live/channels?limit=400", 60_000);
 const channels = JSON.parse(list.text || "{}").channels ?? [];
 const bySource = new Map();
+const wanted = MATCH ? new RegExp(MATCH, "i") : null;
 for (const channel of channels) {
+  if (wanted && !wanted.test(`${channel.name} ${channel.group ?? ""}`)) continue;
   const group = bySource.get(channel.sourceName) ?? [];
   if (group.length < PER_SOURCE) group.push(channel);
   bySource.set(channel.sourceName, group);
