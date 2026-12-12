@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
+import { channelLabel } from "@/lib/live/display-name";
 import { IconRefresh, IconSearch, IconTv } from "./icons";
 
 interface ChannelItem {
@@ -169,23 +170,28 @@ export default function ChannelBrowser({ refreshedAt }: { refreshedAt: number })
       ) : (
         <>
           <div className="channel-grid">
-            {visible.map((channel) => (
-              <Link key={channel.id} href={`/watch/live/${channel.id}`} className="channel-card">
-                <span className="channel-logo">
-                  {channel.logo ? (
-                    <img src={channel.logo} alt="" loading="lazy" referrerPolicy="no-referrer" />
-                  ) : (
-                    channel.name.slice(0, 2).toUpperCase()
-                  )}
-                </span>
-                <span className="channel-meta">
-                  <strong>{channel.name}</strong>
-                  <span>
-                    {channel.group} · {channel.sourceName}
+            {visible.map((channel) => {
+              const label = channelLabel(channel.name);
+              const tags = [label.region, label.quality].filter(Boolean).join(" · ");
+              return (
+                <Link key={channel.id} href={`/watch/live/${channel.id}`} className="channel-card" title={channel.name}>
+                  <span className="channel-logo">
+                    {channel.logo ? (
+                      <img src={channel.logo} alt="" loading="lazy" referrerPolicy="no-referrer" />
+                    ) : (
+                      label.name.slice(0, 2).toUpperCase()
+                    )}
                   </span>
-                </span>
-              </Link>
-            ))}
+                  <span className="channel-meta">
+                    <strong>{label.name}</strong>
+                    <span>
+                      {tags ? `${tags} · ` : ""}
+                      {channel.group} · {channel.sourceName}
+                    </span>
+                  </span>
+                </Link>
+              );
+            })}
           </div>
           <p className="channel-note">
             {visible.length} de {data?.total ?? 0} canales
