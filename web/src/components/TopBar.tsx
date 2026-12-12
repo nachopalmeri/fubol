@@ -82,7 +82,7 @@ export default function TopBar({ isAdmin, label }: { isAdmin: boolean; label: st
         </nav>
 
         <div className="topbar-right">
-          <Link href="/buscar" className="search-pill" data-active={pathname.startsWith("/buscar")}>
+          <Link href="/buscar" className="search-pill" aria-label="Buscar" data-active={pathname.startsWith("/buscar")}>
             <IconSearch size={16} />
             <span>Buscar</span>
             <kbd>/</kbd>
