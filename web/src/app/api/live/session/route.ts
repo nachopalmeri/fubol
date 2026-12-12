@@ -1,6 +1,6 @@
 import { clientIp, json, requireSession, route } from "@/lib/api";
 import { buildLiveSession } from "@/lib/live/session";
-import { AddonSetupRequired } from "@/lib/addons";
+import { AddonRateLimited, AddonSetupRequired } from "@/lib/addons";
 import { rateLimit } from "@/lib/rate-limit";
 
 export const runtime = "nodejs";
@@ -35,6 +35,18 @@ export const GET = route("live_session", async (request) => {
         ...(viewer.role === "admin" ? { configureUrl: error.configureUrl } : {}),
         channelId,
       }, { status: 409 });
+    }
+    if (error instanceof AddonRateLimited) {
+      const retryAfterS = error.waitMinutes * 60;
+      return json(
+        {
+          error: `El proveedor de canales pidió esperar ${error.waitMinutes} min: hubo muchos pedidos seguidos. Lo que ya se está mirando sigue andando.`,
+          code: "provider_busy",
+          retryAfterS,
+          channelId,
+        },
+        { status: 429, headers: { "retry-after": String(retryAfterS) } },
+      );
     }
     return json(
       { error: error instanceof Error ? error.message : "Sin señal disponible", channelId },

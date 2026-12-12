@@ -81,6 +81,7 @@ export async function buildLiveSession(channelId: string, maxSources = 6): Promi
 
   const notes: string[] = [];
   let setupRequired: AddonSetupRequired | null = null;
+  let rateLimited: AddonRateLimited | null = null;
   let candidates: Candidate[] = [];
 
   const started = Date.now();
@@ -89,6 +90,7 @@ export async function buildLiveSession(channelId: string, maxSources = 6): Promi
       candidates = await resolveAddonChannel(channel);
     } catch (error) {
       if (error instanceof AddonSetupRequired) setupRequired = error;
+      if (error instanceof AddonRateLimited) rateLimited = error;
       notes.push(
         error instanceof AddonSetupRequired
           ? "La fuente necesita actualizar su configuración"
@@ -136,6 +138,8 @@ export async function buildLiveSession(channelId: string, maxSources = 6): Promi
 
   if (list.length === 0) {
     if (setupRequired) throw setupRequired;
+    // "No sources configured" read as a setup problem; it is a short wait.
+    if (rateLimited) throw rateLimited;
     // An addon channel has no fixed URLs: when its addon failed, "no sources
     // configured" sent people to the panel for a problem a retry fixes.
     if (channel.addon && notes.includes("El addon de vivo no respondió")) {
