@@ -57,6 +57,10 @@ function StatusLabel({ fixture }: { fixture: Fixture }) {
  */
 function WatchAction({ match, size = "md" }: { match: FixtureMatch; size?: "md" | "sm" }) {
   const { fixture, channels, inferred } = match;
+  // A result needs no button: the catalog keeps the finished event listed
+  // for a while, but it only answers with an agenda page, never video.
+  const status = currentStatus(fixture);
+  if (status === "finished") return null;
   const first = channels[0];
   if (first) {
     return (
@@ -79,9 +83,6 @@ function WatchAction({ match, size = "md" }: { match: FixtureMatch; size?: "md" 
       </div>
     );
   }
-  // A result needs no "sin señal": there is nothing left to watch.
-  const status = currentStatus(fixture);
-  if (status === "finished") return null;
   const official = officialOptions(fixture);
   if (official.length > 0) {
     return (

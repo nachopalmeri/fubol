@@ -3,6 +3,7 @@ import Link from "next/link";
 import { Suspense } from "react";
 import LiveWatch from "@/components/LiveWatch";
 import { requirePageSession } from "@/lib/auth";
+import { channelLabel, metaLine } from "@/lib/live/display-name";
 import { getChannelById } from "@/lib/live/sources";
 import { withTimeout } from "@/lib/http";
 
@@ -52,10 +53,10 @@ async function ChannelTitle({ channelId }: { channelId: string }) {
   const channel = await withTimeout(getChannelById(channelId), 10000, "canal").catch(() => undefined);
   return (
     <>
-      <h1>{channel?.name ?? "Canal en vivo"}</h1>
+      <h1>{channel ? channelLabel(channel.name).name : "Canal en vivo"}</h1>
       <p>
         {channel
-          ? `${channel.group} · ${channel.sourceName}`
+          ? metaLine(channel.group, channel.sourceName)
           : "Si el canal no aparece en el índice, puede haber cambiado en la lista de origen."}
       </p>
     </>
