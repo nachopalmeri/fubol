@@ -7,6 +7,7 @@ import { requirePageSession } from "@/lib/auth";
 import { withTimeout } from "@/lib/http";
 import { getVodMeta } from "@/lib/vod/service";
 import { listProgress } from "@/lib/state/progress";
+import { genreEs } from "@/lib/vod/genres";
 
 export const dynamic = "force-dynamic";
 
@@ -50,7 +51,7 @@ export default async function MoviePage({ params }: { params: Promise<{ id: stri
         eyebrow="Película"
         meta={[meta?.imdbRating, meta?.year ?? meta?.releaseInfo, meta?.runtime]}
         description={meta?.description ?? undefined}
-        tags={meta?.genres}
+        tags={meta?.genres?.map(genreEs)}
         credits={credits}
       >
         {/* The player sits below the fold on a laptop: one press takes you there. */}
