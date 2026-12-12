@@ -55,3 +55,14 @@ describe("sanitizeHeaders", () => {
     expect(sanitizeHeaders(undefined)).toBeUndefined();
   });
 });
+
+describe("live tokens remember the instance that resolved them", () => {
+  it("marks addon tokens with this instance and leaves others alone", async () => {
+    const { INSTANCE_ID, signStreamUrl, verifyStreamToken } = await import("@/lib/stream-token");
+    const tokenOf = (url: string) => new URL(url, "http://x").searchParams.get("t");
+    const live = verifyStreamToken(tokenOf(signStreamUrl("https://cdn.test/a.m3u8", { kind: "live", addon: { i: "x", t: "tv", s: "s" } })), "stream");
+    expect(live?.n).toBe(INSTANCE_ID);
+    const plain = verifyStreamToken(tokenOf(signStreamUrl("https://cdn.test/a.m3u8", { kind: "live" })), "stream");
+    expect(plain?.n).toBeUndefined();
+  });
+});

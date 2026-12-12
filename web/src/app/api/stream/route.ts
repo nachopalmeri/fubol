@@ -1,5 +1,5 @@
 import { fetchUpstream, readTextLimited, detectGate, looksLikePlaylist, UpstreamError } from "@/lib/http";
-import { signStreamUrl, verifyStreamToken, sanitizeHeaders } from "@/lib/stream-token";
+import { INSTANCE_ID, signStreamUrl, verifyStreamToken, sanitizeHeaders } from "@/lib/stream-token";
 import { rewritePlaylist } from "@/lib/live/playlist";
 import { noteFailure, noteSuccess } from "@/lib/live/rank";
 import { logger } from "@/lib/logger";
@@ -110,7 +110,10 @@ export async function GET(request: Request): Promise<Response> {
     }
     return false;
   };
-  if (rotatingEgress) await reResolve(LIVE_REUSE_MS);
+  // The instance that found the signal already holds a URL the provider
+  // accepts from it: asking again only cost a provider call (0.5-1.6 s) at
+  // every start. If the URL stops working, the 403 path below re-resolves.
+  if (rotatingEgress && payload.n !== INSTANCE_ID) await reResolve(LIVE_REUSE_MS);
 
   // A swarm-backed file has to find peers before the first byte arrives:
   // measured at 63.7 s against a cold torrent and 6.6 s once the streaming

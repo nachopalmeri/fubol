@@ -14,6 +14,11 @@ export interface StreamTokenPayload extends Record<string, unknown> {
    */
   a?: { i: string; t: string; s: string };
   /**
+   * The server instance that resolved `a`. That instance asked from the
+   * address the provider bound the URL to, so it can replay `u` as is.
+   */
+  n?: string;
+  /**
    * What the token is for. A token signed for one endpoint must not open
    * another: a subtitle token is not a licence to proxy video, and a stream
    * token is not a licence to start an ffmpeg relay.
@@ -41,6 +46,9 @@ export function sanitizeHeaders(headers: Record<string, string> | undefined): Re
   return Object.keys(safe).length ? safe : undefined;
 }
 
+/** Identifies this server instance; a new one gets a new id. */
+export const INSTANCE_ID = globalThis.crypto.randomUUID().slice(0, 12);
+
 export function signStreamUrl(
   url: string,
   options: {
@@ -60,7 +68,7 @@ export function signStreamUrl(
       ...(options.headers ? { h: sanitizeHeaders(options.headers) } : {}),
       ...(options.sourceId ? { s: options.sourceId } : {}),
       ...(options.kind ? { k: options.kind } : {}),
-      ...(options.addon ? { a: options.addon } : {}),
+      ...(options.addon ? { a: options.addon, n: INSTANCE_ID } : {}),
     },
     ttlMs,
   );
