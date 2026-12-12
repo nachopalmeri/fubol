@@ -2,7 +2,9 @@
 
 Actualizado: 2026-12-12
 
-## En vivo · cambios locales del 12/12, pendientes de publicar
+## En vivo · 12/12, publicado en producción
+- [x] Cada canal una vez por sección; se ocultan dardos, cricket, AFL, hockey, fútbol americano, golf, béisbol y snooker. Catálogo en producción: de 250 a 170 canales, 0 repetidos por sección.
+- [ ] Mergear el PR 1 o el próximo deploy de `main` pisa todo lo del 12/12.
 - [x] Horario argentino si el servidor usa UTC. La agenda y los canales se actualizan cada dos minutos con la pestaña visible.
 - [x] El partido exacto tiene prioridad aunque la guía repita un canal. La grilla conserva la última búsqueda válida ante errores y permite reintentar.
 - [x] Los catálogos de addons de vivo se revalidan bajo demanda después de cinco minutos. Las consultas simultáneas comparten el pedido por instancia. Las respuestas de respaldo no se publican como nuevas.
