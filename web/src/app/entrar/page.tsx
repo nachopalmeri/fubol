@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import Link from "next/link";
 import LoginForm from "@/components/LoginForm";
-import { IconBall, IconSpark } from "@/components/icons";
+import { IconFubol, IconSpark } from "@/components/icons";
 import { getSession } from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
@@ -30,7 +30,7 @@ export default async function LoginPage({
         <div style={{ position: "relative" }}>
           <Link href="/" className="brand" style={{ marginBottom: 24 }}>
             <span className="brand-mark">
-              <IconBall size={21} />
+              <IconFubol size={23} />
             </span>
             <span className="brand-word">Fubol</span>
           </Link>
