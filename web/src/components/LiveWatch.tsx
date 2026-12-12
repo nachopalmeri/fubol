@@ -27,6 +27,12 @@ export default function LiveWatch({ channelId }: { channelId: string }) {
   const [attempt, setAttempt] = useState(1);
   const [nonce, setNonce] = useState(0);
 
+  // The player library is only needed once a signal is found, but loading it
+  // then added its download to every start. Fetch it while the server looks.
+  useEffect(() => {
+    void import("hls.js");
+  }, []);
+
   useEffect(() => {
     const controller = new AbortController();
     let cancelled = false;

@@ -1,5 +1,6 @@
 "use client";
 
+import { directFirstLoader } from "@/lib/live/direct-loader";
 import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent, ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type HlsType from "hls.js";
@@ -471,7 +472,9 @@ export default function Player({
       // edge of its own buffer. HLS also wants at least three target durations
       // of headroom, which 12 s against 6 s segments does not give.
       const segmentS = sourceTargetDuration && sourceTargetDuration > 0 ? sourceTargetDuration : 2;
-      const liveSyncS = Math.min(15, Math.max(3, segmentS * 2.5));
+      // Two segments behind the edge: with segments arriving in well under a
+      // second straight from the CDN, the third one only added delay.
+      const liveSyncS = Math.min(12, Math.max(3, segmentS * 2));
       const liveBufferS = Math.max(liveSyncS + segmentS * 2, segmentS * 4);
 
       hls = new Hls({
@@ -489,6 +492,11 @@ export default function Player({
         maxBufferLength: mode === "live" ? liveBufferS : 30,
         maxMaxBufferLength: mode === "live" ? liveBufferS * 2 : 60,
         startFragPrefetch: true,
+        // Live segments come straight from the CDN when the proxy says it is
+        // safe, falling back to the proxy on any failure.
+        ...(mode === "live"
+          ? { fLoader: directFirstLoader(Hls.DefaultConfig.loader as unknown as Parameters<typeof directFirstLoader>[0]) as unknown as NonNullable<HlsType["config"]["fLoader"]> }
+          : {}),
         testBandwidth: false,
         enableWorker: true,
         abrEwmaDefaultEstimate: 3_000_000,

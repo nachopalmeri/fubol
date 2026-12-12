@@ -169,13 +169,22 @@ export async function GET(request: Request): Promise<Response> {
       if (gate) throw new UpstreamError(`La fuente pide ${gate}`, 502);
       if (!looksLikePlaylist(text)) throw new UpstreamError("Playlist inválida", 502);
 
-      const rewritten = rewritePlaylist(text, finalUrl, (absolute) =>
-        signStreamUrl(
+      // Live segments from this provider are not tied to the address that
+      // asked for the playlist and allow any origin, so the browser can fetch
+      // them straight from the CDN: measured 6.7 MB in 0.8 s direct against
+      // 3.3 MB in 1.1-1.6 s through this function. The proxied URL stays as
+      // the fallback the player uses if the direct one fails.
+      const offerDirect = payload.k === "live" && !payload.h && !payload.r;
+      const rewritten = rewritePlaylist(text, finalUrl, (absolute, role) => {
+        const proxied = signStreamUrl(
           absolute,
           { headers: payload.h, referer: payload.r, sourceId: payload.s, kind: payload.k },
           remainingTtl,
-        ),
-      );
+        );
+        return offerDirect && role === "media" && absolute.startsWith("https://")
+          ? `${proxied}&d=${encodeURIComponent(absolute)}`
+          : proxied;
+      });
       noteSuccess(target);
       return new Response(rewritten, {
         status: 200,
