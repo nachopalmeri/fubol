@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import Player, { type PlayerSource, type PlayerSubtitle } from "./Player";
+import { channelLabel, sectionLabel } from "@/lib/live/display-name";
 import { IconAlert, IconRefresh, IconSpark } from "./icons";
 
 interface SessionResponse {
@@ -219,8 +220,8 @@ export default function LiveWatch({ channelId }: { channelId: string }) {
       <Player
         sources={sources}
         mode="live"
-        title={data.channel.name}
-        subtitle={`${data.channel.group} · ${data.channel.sourceName}`}
+        title={channelLabel(data.channel.name).name}
+        subtitle={`${sectionLabel(data.channel.group)} · ${data.channel.sourceName}`}
         storageKey={`live:${channelId}`}
         subtitles={subtitles}
         onExhausted={refreshSession}

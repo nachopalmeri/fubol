@@ -14,3 +14,10 @@ describe("channelLabel", () => {
     expect(channelLabel("Multicast: Ligue 1").name).toBe("Multicast: Ligue 1");
   });
 });
+
+import { sectionLabel } from "@/lib/live/display-name";
+it("shows provider sections in Spanish", () => {
+  expect(sectionLabel("Live Now")).toBe("En vivo ahora");
+  expect(sectionLabel("Fight (UFC, Boxing)")).toBe("Combate (UFC, boxeo)");
+  expect(sectionLabel("Canales")).toBe("Canales");
+});

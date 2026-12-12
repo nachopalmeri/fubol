@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
-import { channelLabel } from "@/lib/live/display-name";
+import { channelLabel, sectionLabel } from "@/lib/live/display-name";
 import { IconRefresh, IconSearch, IconTv } from "./icons";
 
 interface ChannelItem {
@@ -136,7 +136,7 @@ export default function ChannelBrowser({ refreshedAt }: { refreshedAt: number })
               data-active={group === name}
               onClick={() => setGroup(group === name ? null : name)}
             >
-              {name} · {count}
+              {sectionLabel(name)} · {count}
             </button>
           ))}
         </div>
@@ -186,7 +186,7 @@ export default function ChannelBrowser({ refreshedAt }: { refreshedAt: number })
                     <strong>{label.name}</strong>
                     <span>
                       {tags ? `${tags} · ` : ""}
-                      {channel.group} · {channel.sourceName}
+                      {sectionLabel(channel.group)} · {channel.sourceName}
                     </span>
                   </span>
                 </Link>

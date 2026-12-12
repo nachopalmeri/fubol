@@ -47,3 +47,24 @@ export function channelLabel(raw: string): ChannelLabel {
   }
   return { name: titleCase(name) || raw, quality, region };
 }
+
+/** Section names the provider sends in English, as the family reads them. */
+const SECTION_NAMES: Record<string, string> = {
+  "live now": "En vivo ahora",
+  today: "Hoy",
+  football: "Fútbol",
+  soccer: "Fútbol",
+  basketball: "Básquet",
+  tennis: "Tenis",
+  rugby: "Rugby",
+  "motor sports": "Automovilismo",
+  motorsport: "Automovilismo",
+  "fight (ufc, boxing)": "Combate (UFC, boxeo)",
+  boxing: "Boxeo",
+  volleyball: "Vóley",
+  handball: "Handball",
+};
+
+export function sectionLabel(group: string): string {
+  return SECTION_NAMES[group.trim().toLowerCase()] ?? group;
+}
