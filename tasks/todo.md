@@ -7,7 +7,11 @@ Actualizado: 2026-12-12
 - [x] Desplegado a producción (fubol-five) desde `nacho/fubol-solidez` por CLI. **Mergear el PR 1** o el próximo deploy de `main` lo pisa.
 - [x] **Modo sin contraseñas** (`FUBOL_OPEN_ACCESS=1`): cualquiera entra, los links saltean el PIN, el panel abre sin login. Las URLs de addons se muestran enmascaradas (el token de la cuenta de canales no se expone) y cambiar una URL pide contraseña. Sin la variable vuelve todo como antes. `fubol-casa` arranca abierto (`--con-clave` para pedirla).
 - [x] La lista de canales mostraba 200 de 238 (faltaban dardos y cricket): ahora hasta 400.
-- [ ] Activar en Vercel: variable `FUBOL_OPEN_ACCESS=1` + deploy (pendiente de OK).
+- [x] **Arranque del vivo ~6x más rápido** (medido en producción, FOX Sports 1, servidor recién desplegado): antes la página esperaba el índice de canales y la señal se pedía a los 11,5 s; ahora la página responde en 0,5 s, la señal en 1,75 s y el primer segmento llega a los 2,4 s.
+- [x] **El video viene directo del CDN** (no pasa por Vercel): 0,02-0,9 s por segmento contra 1,0-1,6 s por el proxy; si el CDN falla vuelve al proxy. CSP `connect-src` abre `https:` para eso.
+- [x] Delay: el reproductor se ubica a 12 s del vivo (antes 15 s). El origen del proveedor ya viene ~24-34 s atrasado; eso no depende de la app.
+- [x] Dos espectadores en producción después de los cambios: 11 y 11 refrescos, 0 fallas.
+- [x] Activado en Vercel: `FUBOL_OPEN_ACCESS=1` en producción.
 - [ ] Rosario Central vs River no está en el catálogo del proveedor (12/12 14:20). Si no aparece, la app no tiene de dónde sacarlo.
 - [ ] Al terminar las pruebas: sacar `FUBOL_OPEN_ACCESS` y cambiar la contraseña del panel.
 
