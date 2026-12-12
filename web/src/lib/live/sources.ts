@@ -9,6 +9,7 @@ import { readIndexSnapshot, writeIndexSnapshot, SNAPSHOT_MAX_AGE_MS } from "./in
 import { entriesToChannels, parseM3u } from "./m3u";
 import { fetchXtreamChannels } from "./xtream";
 import type { Channel, LiveSource, LiveSourceConfig, LiveSourceKind } from "./types";
+import { tidyChannels } from "./tidy";
 
 function toSource(record: SourceRecord): LiveSource {
   return {
@@ -196,7 +197,7 @@ async function fetchChannels(source: LiveSource, cacheKey: string, staleKey: str
       }));
     }
 
-    channels = channels.filter((channel) => channel.name && !channel.drm);
+    channels = tidyChannels(channels.filter((channel) => channel.name && !channel.drm));
     cacheSet(cacheKey, channels, (source.kind === "addon" ? 5 : 10) * 60_000);
     cacheSet(staleKey, channels, 7 * 86_400_000);
     return channels;
@@ -289,6 +290,7 @@ export async function getAllChannels(): Promise<Channel[]> {
     const valid = snapshotState === "reading";
     snapshotState = "done";
     if (valid && snapshot && !indexCache) {
+      snapshot.channels = tidyChannels(snapshot.channels);
       coldSnapshot = snapshot;
       indexCache = snapshot;
       buildIndex().catch(() => undefined);
