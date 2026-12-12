@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
-import { channelLabel, sectionLabel } from "@/lib/live/display-name";
+import { channelLabel, metaLine, sectionLabel } from "@/lib/live/display-name";
 import { IconRefresh, IconSearch, IconTv } from "./icons";
 
 interface ChannelItem {
@@ -186,7 +186,7 @@ export default function ChannelBrowser({ refreshedAt }: { refreshedAt: number })
                     <strong>{label.name}</strong>
                     <span>
                       {tags ? `${tags} · ` : ""}
-                      {sectionLabel(channel.group)} · {channel.sourceName}
+                      {metaLine(channel.group, channel.sourceName)}
                     </span>
                   </span>
                 </Link>

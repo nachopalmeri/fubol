@@ -21,3 +21,9 @@ it("shows provider sections in Spanish", () => {
   expect(sectionLabel("Fight (UFC, Boxing)")).toBe("Combate (UFC, boxeo)");
   expect(sectionLabel("Canales")).toBe("Canales");
 });
+
+import { metaLine } from "@/lib/live/display-name";
+it("does not repeat the section in the meta line", () => {
+  expect(metaLine("Football", "Sports Streams · Fútbol")).toBe("Sports Streams · Fútbol");
+  expect(metaLine("Live Now", "Sports Streams · Fútbol")).toBe("En vivo ahora · Sports Streams · Fútbol");
+});

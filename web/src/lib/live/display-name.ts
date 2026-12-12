@@ -68,3 +68,10 @@ const SECTION_NAMES: Record<string, string> = {
 export function sectionLabel(group: string): string {
   return SECTION_NAMES[group.trim().toLowerCase()] ?? group;
 }
+
+/** "Fútbol · Sports Streams", without repeating a section the source name already says. */
+export function metaLine(group: string, sourceName: string): string {
+  const section = sectionLabel(group);
+  const source = sourceName.trim();
+  return source.toLowerCase().includes(section.toLowerCase()) ? source : `${section} · ${source}`;
+}
