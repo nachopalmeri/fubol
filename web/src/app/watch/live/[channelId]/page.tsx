@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { Suspense } from "react";
 import LiveWatch from "@/components/LiveWatch";
 import { requirePageSession } from "@/lib/auth";
 import { getChannelById } from "@/lib/live/sources";
@@ -13,7 +14,8 @@ export async function generateMetadata({
   params: Promise<{ channelId: string }>;
 }): Promise<Metadata> {
   const { channelId } = await params;
-  const channel = await withTimeout(getChannelById(channelId), 8000, "canal").catch(() => undefined);
+  // The tab title is not worth holding the page for on a cold index.
+  const channel = await withTimeout(getChannelById(channelId), 1500, "canal").catch(() => undefined);
   return { title: channel?.name ?? "Canal en vivo" };
 }
 
@@ -24,8 +26,10 @@ export default async function LiveWatchPage({
 }) {
   await requirePageSession("live");
   const { channelId } = await params;
-  const channel = await withTimeout(getChannelById(channelId), 10000, "canal").catch(() => undefined);
 
+  // The player starts at once: it asks for the signal on its own. Waiting
+  // here for the channel index (all catalogs, up to 10 s on a cold server)
+  // only to print the title delayed the video by that long.
   return (
     <main className="watch-page">
       <header className="watch-head">
@@ -33,16 +37,27 @@ export default async function LiveWatchPage({
           <Link href="/live" className="back-link">
             ← Volver a en vivo
           </Link>
-          <h1>{channel?.name ?? "Canal en vivo"}</h1>
-          <p>
-            {channel
-              ? `${channel.group} · ${channel.sourceName}`
-              : "Si el canal no aparece en el índice, puede haber cambiado en la lista de origen."}
-          </p>
+          <Suspense fallback={<h1>Canal en vivo</h1>}>
+            <ChannelTitle channelId={channelId} />
+          </Suspense>
         </div>
       </header>
 
       <LiveWatch channelId={channelId} />
     </main>
+  );
+}
+
+async function ChannelTitle({ channelId }: { channelId: string }) {
+  const channel = await withTimeout(getChannelById(channelId), 10000, "canal").catch(() => undefined);
+  return (
+    <>
+      <h1>{channel?.name ?? "Canal en vivo"}</h1>
+      <p>
+        {channel
+          ? `${channel.group} · ${channel.sourceName}`
+          : "Si el canal no aparece en el índice, puede haber cambiado en la lista de origen."}
+      </p>
+    </>
   );
 }

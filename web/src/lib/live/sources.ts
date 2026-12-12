@@ -223,18 +223,28 @@ let indexCache: { at: number; channels: Channel[] } | null = null;
 
 export function invalidateChannelCache(): void {
   indexCache = null;
+  indexInflight = null;
 }
+
+let indexInflight: Promise<Channel[]> | null = null;
 
 export async function getAllChannels(): Promise<Channel[]> {
   if (indexCache && Date.now() - indexCache.at < 60_000) return indexCache.channels;
-  const sources = await listLiveSources();
-  const results = await Promise.allSettled(sources.map((source) => loadChannels(source)));
-  const channels: Channel[] = [];
-  for (const result of results) {
-    if (result.status === "fulfilled") channels.push(...result.value);
-  }
-  indexCache = { at: Date.now(), channels };
-  return channels;
+  // On a cold server the page title and the signal request both need the
+  // index at the same moment; they share one build instead of two.
+  indexInflight ??= (async () => {
+    const sources = await listLiveSources();
+    const results = await Promise.allSettled(sources.map((source) => loadChannels(source)));
+    const channels: Channel[] = [];
+    for (const result of results) {
+      if (result.status === "fulfilled") channels.push(...result.value);
+    }
+    indexCache = { at: Date.now(), channels };
+    return channels;
+  })().finally(() => {
+    indexInflight = null;
+  });
+  return indexInflight;
 }
 
 export async function getChannelById(id: string): Promise<Channel | undefined> {
