@@ -201,6 +201,34 @@ if (!password) {
   process.exit(1);
 }
 
+// Una contraseña que no entra hacía fallar cada paso con un mensaje distinto
+// ("no pude publicar el resolver"). Se prueba una vez, acá, y se dice.
+const loginStatus = await fetch(`${APP_URL}/api/auth/admin`, {
+  method: "POST",
+  headers: { "content-type": "application/json" },
+  body: JSON.stringify({ password }),
+})
+  .then((res) => res.status)
+  .catch(() => 0);
+if (loginStatus === 401) {
+  console.error(
+    "La contraseña del panel no es la de la app publicada. Corré esto una vez y escribila cuando la pida:\n" +
+      '  $env:FUBOL_ADMIN_PASSWORD = Read-Host "Contraseña del panel"; node scripts\\fubol-start.mjs',
+  );
+  process.exit(1);
+}
+if (loginStatus === 200 && process.env.FUBOL_ADMIN_PASSWORD?.trim()) {
+  // La que funcionó queda guardada (carpeta ignorada por git): el acceso
+  // directo y el vigilante no vuelven a pedirla.
+  try {
+    fs.mkdirSync(SECRETS, { recursive: true });
+    fs.writeFileSync(path.join(SECRETS, "admin.password"), password, { mode: 0o600 });
+    say("contraseña guardada para la próxima vez");
+  } catch {
+    say("aviso: no pude guardar la contraseña; la próxima vez habrá que escribirla de nuevo");
+  }
+}
+
 if (!(await dockerUp())) {
   console.error("Docker no arrancó; no puedo levantar el resolver. Abrí Docker y volvé a apretar el acceso.");
   process.exit(1);
