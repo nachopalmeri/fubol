@@ -659,6 +659,13 @@ body:has(.home-hero) #contenido {
 /* Agenda */
 .fx-day + .fx-day { margin-top: 22px; }
 .fx-day > h3 { font-size: 15px; font-weight: 600; color: var(--muted); margin: 0 0 10px; }
+.fx-day-later > summary { display: flex; align-items: baseline; gap: 10px; cursor: pointer; list-style: none; padding: 10px 0; min-height: 44px; }
+.fx-day-later > summary::-webkit-details-marker { display: none; }
+.fx-day-later > summary::before { content: "▸"; color: var(--muted); transition: transform .2s; }
+.fx-day-later[open] > summary::before { transform: rotate(90deg); }
+.fx-day-later > summary h3 { font-size: 15px; font-weight: 600; color: var(--muted); margin: 0; }
+.fx-day-later > summary:focus-visible { outline: 2px solid var(--accent, currentColor); outline-offset: 2px; border-radius: 6px; }
+@media (prefers-reduced-motion: reduce) { .fx-day-later > summary::before { transition: none; } }
 .fx-list { border-radius: 16px; border: 1px solid var(--line); background: #0e0e10; overflow: hidden; }
 .fx-row {
   display: grid; grid-template-columns: 64px minmax(0, 1fr) auto; gap: 16px; align-items: center;

@@ -133,14 +133,33 @@ export default async function LivePage() {
             const sorted = [...dayFixtures].sort((a, b) => rank(a) - rank(b) || a.kickoff - b.kickoff);
             const sample = sorted[0];
             if (!sample) return null;
+            const label = dayLabel(key, sample.kickoff);
+            const list = (
+              <div className="fx-list">
+                {sorted.map((fixture) => (
+                  <FixtureCard key={fixture.id} match={match(fixture)} variant="row" />
+                ))}
+              </div>
+            );
+            // Later days fold away so the channel grid is not buried on a
+            // phone under tomorrow's whole program.
+            if (label !== "Hoy") {
+              return (
+                <details className="fx-day fx-day-later" key={key}>
+                  <summary>
+                    <h3>{label}</h3>
+                    <span className="fx-muted">
+                      {sorted.length} partido{sorted.length === 1 ? "" : "s"}
+                    </span>
+                  </summary>
+                  {list}
+                </details>
+              );
+            }
             return (
               <div className="fx-day" key={key}>
-                <h3>{dayLabel(key, sample.kickoff)}</h3>
-                <div className="fx-list">
-                  {sorted.map((fixture) => (
-                    <FixtureCard key={fixture.id} match={match(fixture)} variant="row" />
-                  ))}
-                </div>
+                <h3>{label}</h3>
+                {list}
               </div>
             );
           })
