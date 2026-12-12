@@ -33,7 +33,7 @@ export default function ChannelBrowser() {
       () => {
         setLoading(true);
         setError(null);
-        const params = new URLSearchParams({ limit: "200" });
+        const params = new URLSearchParams({ limit: "400" });
         if (query.trim()) params.set("q", query.trim());
         fetch(`/api/live/channels?${params.toString()}`, {
           signal: controller.signal,

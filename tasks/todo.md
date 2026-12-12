@@ -1,6 +1,15 @@
 # Fubol — estado de ejecución
 
-Actualizado: 2026-12-08
+Actualizado: 2026-12-12
+
+## Sin contraseñas por ahora y vivo estable con varios mirando (2026-12-12)
+- [x] **Dos personas mirando ya no tumban la señal**: el proxy le pedía el canal al proveedor en cada refresco (~6 s) y su límite devolvía una página HTML en vez de video. Ahora se comparte una respuesta por 20 s y se descarta el aviso de "Rate limit". Verificado en producción: 2 espectadores, 14 y 13 refrescos, 0 fallas.
+- [x] Desplegado a producción (fubol-five) desde `nacho/fubol-solidez` por CLI. **Mergear el PR 1** o el próximo deploy de `main` lo pisa.
+- [x] **Modo sin contraseñas** (`FUBOL_OPEN_ACCESS=1`): cualquiera entra, los links saltean el PIN, el panel abre sin login. Las URLs de addons se muestran enmascaradas (el token de la cuenta de canales no se expone) y cambiar una URL pide contraseña. Sin la variable vuelve todo como antes. `fubol-casa` arranca abierto (`--con-clave` para pedirla).
+- [x] La lista de canales mostraba 200 de 238 (faltaban dardos y cricket): ahora hasta 400.
+- [ ] Activar en Vercel: variable `FUBOL_OPEN_ACCESS=1` + deploy (pendiente de OK).
+- [ ] Rosario Central vs River no está en el catálogo del proveedor (12/12 14:20). Si no aparece, la app no tiene de dónde sacarlo.
+- [ ] Al terminar las pruebas: sacar `FUBOL_OPEN_ACCESS` y cambiar la contraseña del panel.
 
 ## TODO: ver sin home server (pendiente, 2026-12-08)
 Objetivo: que mamá abra Fubol desde el celular y ande aunque la PC de casa esté apagada.

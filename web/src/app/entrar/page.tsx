@@ -4,6 +4,7 @@ import Link from "next/link";
 import LoginForm from "@/components/LoginForm";
 import { IconFubol, IconSpark } from "@/components/icons";
 import { getSession } from "@/lib/auth";
+import { env } from "@/lib/env";
 
 export const dynamic = "force-dynamic";
 
@@ -20,6 +21,8 @@ export default async function LoginPage({
   const session = await getSession();
   const params = await searchParams;
   const wantsAdmin = params.admin === "1";
+  // No passwords for now: there is nothing to type, so go straight in.
+  if (env.openAccess) redirect(wantsAdmin ? "/admin" : "/");
   // A family session can still open the admin login, so the owner is never
   // locked out after entering with a link. A successful admin login replaces it.
   if (session && !(wantsAdmin && session.role === "link")) redirect("/");

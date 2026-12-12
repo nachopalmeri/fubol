@@ -7,7 +7,7 @@ export const dynamic = "force-dynamic";
 export const PATCH = route<{ params: Promise<{ id: string }> }>(
   "admin_addons_update",
   async (request, context) => {
-    await requireAdmin();
+    const session = await requireAdmin();
     const { id } = await context.params;
     const body = await readJson<{
       url?: string;
@@ -15,6 +15,11 @@ export const PATCH = route<{ params: Promise<{ id: string }> }>(
       kind?: AddonKind;
       enabled?: boolean;
     }>(request);
+    // The open panel only shows a masked URL; saving it back would overwrite
+    // the real one, so URL edits wait for a password session.
+    if (session.role === "admin" && session.open && body.url !== undefined) {
+      return json({ error: "Cambiar la URL de un addon necesita entrar con contraseña." }, { status: 403 });
+    }
     try {
       const addon = await updateAddon(id, body);
       return json({ addon });

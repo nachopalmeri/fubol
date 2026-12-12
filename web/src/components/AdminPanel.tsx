@@ -592,7 +592,11 @@ export default function AdminPanel({ initialTab = "links" }: { initialTab?: Admi
     try {
       await request(`/api/admin/addons/${editingAddonId}`, {
         method: "PATCH",
-        body: JSON.stringify({ url: addonEditUrl.trim(), name: addonEditName.trim() || undefined }),
+        // An unchanged URL is not sent: in the open panel it is a masked copy.
+        body: JSON.stringify({
+          url: addonEditUrl.trim() !== addons?.find((item) => item.id === editingAddonId)?.url ? addonEditUrl.trim() : undefined,
+          name: addonEditName.trim() || undefined,
+        }),
       });
       flash("Manifest actualizado");
       setEditingAddonId(null);

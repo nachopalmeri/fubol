@@ -33,7 +33,7 @@ export const viewport: Viewport = {
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
   const session = await getSession();
   const isAdmin = session?.role === "admin";
-  const label = isAdmin ? "Admin" : session?.role === "link" ? session.label : "Invitado";
+  const label = session?.role === "admin" && session.open ? "Casa" : isAdmin ? "Admin" : session?.role === "link" ? session.label : "Invitado";
 
   return (
     <html lang="es">

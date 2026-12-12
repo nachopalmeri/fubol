@@ -54,6 +54,14 @@ export const env = {
     const value = process.env.FUBOL_BASE_URL?.trim();
     return value ? value.replace(/\/+$/, "") : undefined;
   },
+  /**
+   * Temporary "no passwords" mode: anyone who opens the app gets in, family
+   * links skip their PIN, and the panel opens without a login. Off unless
+   * FUBOL_OPEN_ACCESS=1, so removing the variable restores every check.
+   */
+  get openAccess(): boolean {
+    return process.env.FUBOL_OPEN_ACCESS?.trim() === "1";
+  },
   get adminPassword(): string | undefined {
     return process.env.FUBOL_ADMIN_PASSWORD?.trim() || undefined;
   },

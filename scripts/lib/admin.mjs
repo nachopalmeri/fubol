@@ -41,8 +41,19 @@ export async function linkSession(linkUrl) {
 }
 
 /** Logs into the panel and returns the cookie header to send afterwards. */
+/** True when the app runs without passwords (FUBOL_OPEN_ACCESS=1): the panel answers with no cookie. */
+export async function openAccess(appUrl = APP_URL) {
+  try {
+    const res = await fetch(`${appUrl}/api/admin/links`, { signal: AbortSignal.timeout(15_000) });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
 export async function adminSession(appUrl = APP_URL) {
   const password = adminPassword();
+  if (await openAccess(appUrl)) return { cookie: "", password };
   if (!password) {
     throw new Error("No encuentro la contraseña del panel (.secrets/admin.password o FUBOL_ADMIN_PASSWORD).");
   }

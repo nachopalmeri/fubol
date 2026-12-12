@@ -115,7 +115,9 @@ if (!hasBuild || process.argv.includes("--rebuild")) {
   }
 }
 
-// 3. La app, con relay y la dirección pública.
+// 3. La app, con relay y la dirección pública. Por ahora sin contraseñas:
+// cualquiera con la dirección entra. `--con-clave` vuelve a pedirlas.
+const open = !process.argv.includes("--con-clave");
 const password = adminPassword();
 say("levantando la app en esta PC…");
 const app = spawn("npm", ["run", "start"], {
@@ -128,6 +130,7 @@ const app = spawn("npm", ["run", "start"], {
     FUBOL_TRUST_PROXY: "1",
     FUBOL_RELAY: "1",
     ...(password ? { FUBOL_ADMIN_PASSWORD: password } : {}),
+    ...(open ? { FUBOL_OPEN_ACCESS: "1" } : {}),
   },
 });
 children.push(app);
@@ -141,8 +144,8 @@ if (!(await up(publicUrl, 60_000))) {
 }
 
 // 4. Link familiar: reusa uno activo con la misma etiqueta o crea uno.
-let shareUrl = null;
-if (password) {
+let shareUrl = open ? publicUrl : null;
+if (!open && password) {
   const login = await fetch(`${LOCAL}/api/auth/admin`, {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -171,7 +174,7 @@ if (password) {
 
 console.log("");
 if (shareUrl) {
-  console.log("  Link para compartir (sin contraseña ni PIN):");
+  console.log(open ? "  Dirección para compartir (sin contraseñas):" : "  Link para compartir (sin contraseña ni PIN):");
   console.log(`  ${shareUrl}`);
   if (process.platform === "win32") spawnSync("clip", { input: shareUrl, shell: true });
   console.log("  (copiado al portapapeles)");

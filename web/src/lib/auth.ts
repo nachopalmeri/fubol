@@ -10,7 +10,7 @@ const ADMIN_TTL = 12 * 3600_000;
 const LINK_TTL = 30 * 86_400_000;
 
 export type Session =
-  | { role: "admin" }
+  | { role: "admin"; open?: true }
   | { role: "link"; code: string; linkId: number; label: string; permissions: Permission[] };
 
 interface AdminPayload extends Record<string, unknown> {
@@ -26,12 +26,13 @@ export async function getSession(): Promise<Session | null> {
   const store = await cookies();
   const raw = store.get(SESSION_COOKIE)?.value;
   const payload = verifyToken<AdminPayload | LinkPayload>(raw);
-  if (!payload) return null;
+  const fallback: Session | null = env.openAccess ? { role: "admin", open: true } : null;
+  if (!payload) return fallback;
 
   if (payload.r === "a") return { role: "admin" };
   if (payload.r === "l") {
     const link = await getShareLink(payload.c);
-    if (!link || !linkIsActive(link)) return null;
+    if (!link || !linkIsActive(link)) return fallback;
     return {
       role: "link",
       code: link.code,
@@ -40,7 +41,7 @@ export async function getSession(): Promise<Session | null> {
       permissions: link.permissions,
     };
   }
-  return null;
+  return fallback;
 }
 
 export async function requirePageSession(permission?: Permission): Promise<Session> {
@@ -112,7 +113,7 @@ export async function validateLinkAccess(
 ): Promise<{ ok: true } | { ok: false; reason: "invalid" | "pin"; status: number }> {
   const link = await getShareLink(code);
   if (!link || !linkIsActive(link)) return { ok: false, reason: "invalid", status: 404 };
-  if (link.pinHash && !verifyPin(pin ?? "", link.pinHash)) {
+  if (link.pinHash && !env.openAccess && !verifyPin(pin ?? "", link.pinHash)) {
     return { ok: false, reason: "pin", status: 401 };
   }
   return { ok: true };
