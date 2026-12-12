@@ -197,7 +197,7 @@ async function fetchChannels(source: LiveSource, cacheKey: string, staleKey: str
       }));
     }
 
-    channels = tidyChannels(channels.filter((channel) => channel.name && !channel.drm));
+    channels = channels.filter((channel) => channel.name && !channel.drm);
     cacheSet(cacheKey, channels, (source.kind === "addon" ? 5 : 10) * 60_000);
     cacheSet(staleKey, channels, 7 * 86_400_000);
     return channels;
@@ -248,7 +248,7 @@ function buildIndex(): Promise<Channel[]> {
       ? coldSnapshot.channels : [];
     const lists = results.map((result, i) => result.status === "fulfilled"
       ? result.value : fallback.filter((channel) => channel.sourceId === sources[i]?.id));
-    const channels = lists.flat();
+    const channels = tidyChannels(lists.flat());
     const complete = results.every((result) => result.status === "fulfilled");
     const index = { at: Date.now(), channels };
     if (isCurrent()) {
@@ -261,10 +261,10 @@ function buildIndex(): Promise<Channel[]> {
       // change or newer build also supersedes this background result.
       void refreshingLists.then((updates) => {
         if (indexCache !== index) return;
-        const updated = updates.flatMap((result, i) => {
+        const updated = tidyChannels(updates.flatMap((result, i) => {
           if (result.status === "fulfilled") return result.value;
           return lists[i] ?? [];
-        });
+        }));
         indexCache = { at: Date.now(), channels: updated };
         if (updates.every((result) => result.status === "fulfilled")) writeIndexSnapshot(updated);
       });
