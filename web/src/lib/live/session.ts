@@ -73,6 +73,17 @@ function addonCandidates(
 /** How long one fresh answer from the live addon is shared inside a process. */
 export const LIVE_REUSE_MS = 20_000;
 
+/** A backup provider gets this long; the main one is not held back by it. */
+const BACKUP_RESOLVE_MS = 6_000;
+
+function hostOfUrl(url: string | undefined): string {
+  try {
+    return url ? new URL(url).hostname : "";
+  } catch {
+    return "";
+  }
+}
+
 async function resolveAddonChannel(channel: Channel): Promise<Candidate[]> {
   if (!channel.addon) return [];
   const source = await getLiveSource(channel.sourceId);
@@ -114,7 +125,31 @@ export async function buildLiveSession(channelId: string, maxSources = 6): Promi
   // going down. Only sources with fixed URLs (m3u, hls, xtream) are added
   // here: they cost no extra request to the rate-limited addon provider.
   if (channel.addon && candidates.length > 0) {
-    const backups = (await relatedChannels(channel, 5)).filter(
+    const related = await relatedChannels(channel, 8);
+    // The same match from another addon provider: a different company,
+    // usually different servers. Only providers on another manifest host
+    // are asked, so the rate-limited main provider gets no extra requests.
+    const mainHost = hostOfUrl((await getLiveSource(channel.sourceId))?.url);
+    const seenProviders = new Set<string>([mainHost]);
+    const otherAddons: Channel[] = [];
+    for (const item of related) {
+      if (!item.addon || item.sourceId === channel.sourceId) continue;
+      const host = hostOfUrl((await getLiveSource(item.sourceId))?.url);
+      if (!host || seenProviders.has(host)) continue;
+      seenProviders.add(host);
+      otherAddons.push(item);
+      if (otherAddons.length >= 3) break;
+    }
+    const resolved = await Promise.all(
+      otherAddons.map((item) =>
+        Promise.race([
+          resolveAddonChannel(item).catch(() => [] as Candidate[]),
+          new Promise<Candidate[]>((resolve) => setTimeout(() => resolve([]), BACKUP_RESOLVE_MS)),
+        ]),
+      ),
+    );
+    for (const list of resolved) candidates.push(...list.slice(0, 3));
+    const backups = related.filter(
       (item) => !item.addon && item.sourceId !== channel.sourceId && item.urls.length > 0,
     );
     for (const item of backups) {
@@ -281,6 +316,22 @@ function languageOf(candidate: Candidate, probe: ProbeResult): Lang | null {
   return audio.includes("es") ? "es" : audio[0] ?? null;
 }
 
+/**
+ * Why this copy sits where it does, in the viewer's words: what the ranking
+ * looked at (language, delay, resolution, answer time), not a score.
+ */
+function rankReason(lang: Lang | null, probe: ProbeResult): string {
+  if (!probe.ok) return "Sin verificar";
+  const parts: string[] = [];
+  if (lang === "es") parts.push("Español");
+  if ((probe.edgeTrust === "measured" || probe.edgeTrust === "extrapolated") && probe.edgeAgeS !== null) {
+    parts.push(`${Math.round(probe.edgeAgeS)} s del vivo`);
+  }
+  if (probe.height) parts.push(`${probe.height}p`);
+  if (probe.ttfbMs > 0) parts.push(probe.ttfbMs < 400 ? "responde rápido" : `responde en ${(probe.ttfbMs / 1000).toFixed(1)} s`);
+  return parts.join(" · ");
+}
+
 function toPlaySource(candidate: Candidate, probe: ProbeResult): PlaySource {
   const lang = languageOf(candidate, probe);
   const targetHeight = probe.height && probe.height >= 720
@@ -329,6 +380,7 @@ function toPlaySource(candidate: Candidate, probe: ProbeResult): PlaySource {
     headers: candidate.headers,
     host: hostOf(probe.url),
     lang,
+    reason: rankReason(lang, probe),
   };
 }
 

@@ -12,7 +12,7 @@ export type Lang = "es" | "en" | "pt" | "it" | "de" | "fr";
 const RULES: [Lang, RegExp][] = [
   [
     "es",
-    /\b(spanish|espa(n|ñ)ol|castellano|latino|latam|deportes|(es|esp|spa|arg|mex|mx|ar)\s*[:|\]-])|\[(es|esp|spa)\]|\((es|esp|spa)\)|🇪🇸|🇦🇷|🇲🇽|🇨🇴|🇨🇱|🇺🇾|🇵🇪|argentin|tudn|tyc|win sports|movistar|univision|telemundo|el trece|telefe|am(é|e)rica tv|tv p(ú|u)blica|deportv|hispanic|(\b|_)(es|spa)$/i,
+    /\b(spanish|espa(n|ñ)ol|castellano|latino|latam|deportes|(es|esp|spa|arg|mex|mx|ar)\s*[:|\]-])|\[(es|esp|spa)\]|\((es|esp|spa)\)|🇪🇸|🇦🇷|🇲🇽|🇨🇴|🇨🇱|🇺🇾|🇵🇪|argentin|españa|espana|spain|dazn laliga|gol tv|bein sports (la liga|ñ|xtra ñ)|tudn|tyc|win sports|movistar|univision|telemundo|el trece|telefe|am(é|e)rica tv|tv p(ú|u)blica|deportv|hispanic|(\b|_)(es|spa)$/i,
   ],
   ["pt", /\b(portugu(e|ê)s|brasil|brazil|(pt|br)\s*[:|\]-])|🇧🇷|🇵🇹|sportv|premiere/i],
   ["it", /\b(italian[oa]?|(it|ita)\s*[:|\]-])|🇮🇹|sky sport (calcio|uno)|dazn it/i],

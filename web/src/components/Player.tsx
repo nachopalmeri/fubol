@@ -52,6 +52,8 @@ export interface PlayerSource {
   host?: string;
   /** Narration language, when known ("es" = relato en español). */
   lang?: string | null;
+  /** Why the server ranked it here ("Español · 3 s del vivo · 1080p"). */
+  reason?: string;
 }
 
 const HOST_BOOK_KEY = "fubol:live-hosts";
@@ -1733,8 +1735,10 @@ export default function Player({
                     {failed.includes(index)
                       ? "No arrancó"
                       : index === sourceIndex
-                        ? "En pantalla"
-                        : live && item.edgeAgeS != null
+                        ? `En pantalla${item.reason ? ` · ${item.reason}` : ""}`
+                        : item.reason
+                          ? item.reason
+                          : live && item.edgeAgeS != null
                           ? `${Math.round(item.edgeAgeS)} s de delay`
                           : item.p2p
                             ? "P2P"

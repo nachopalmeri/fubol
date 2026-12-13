@@ -194,6 +194,9 @@ async function fetchChannels(source: LiveSource, cacheKey: string, staleKey: str
         urls: [],
         addon: { addonId: source.id, type, itemId: meta.id },
       }));
+      // A whole-country addon (300 channels) is narrowed to what matters
+      // with the same filter the m3u sources use.
+      channels = channels.filter((channel) => matchesSourceFilter(channel, source.config.groupFilter));
     }
 
     channels = channels.filter((channel) => channel.name && !channel.drm);

@@ -103,4 +103,6 @@ export interface PlaySource {
   host?: string;
   /** Narration language when the provider or the playlist says it. */
   lang?: Lang | null;
+  /** Why it ranks where it does, for the viewer ("Español · 3 s del vivo"). */
+  reason?: string;
 }

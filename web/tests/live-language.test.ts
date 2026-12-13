@@ -9,6 +9,8 @@ describe("narration language", () => {
     expect(detectLanguage("ESPN Deportes")).toBe("es");
     expect(detectLanguage("El Trece (1080p)", "TV abierta Argentina")).toBe("es");
     expect(detectLanguage("[ESP] HD")).toBe("es");
+    expect(detectLanguage("DAZN LALIGA 1", "TvVoo · España")).toBe("es");
+    expect(detectLanguage("LaLiga: Real Madrid vs Getafe")).toBeNull();
   });
   it("reads other languages and stays quiet when unsure", () => {
     expect(detectLanguage("UK : Sky Sports Premier League")).toBe("en");
