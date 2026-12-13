@@ -36,6 +36,8 @@ export const POST = route("live_qoe", async (request) => {
     const value = body[key];
     line[key] = typeof value === "number" && Number.isFinite(value) ? Math.round(value * 10) / 10 : null;
   }
+  // A report with no reason and no start-up says nothing; do not log noise.
+  if (!line.reason && line.startupMs === null) return json({ ok: true, ignored: true });
   logger.info("live_qoe", line);
   return json({ ok: true });
 });

@@ -212,6 +212,7 @@ export default function LiveWatch({ channelId }: { channelId: string }) {
       ? { ...source, label: `${source.label} · sin verificar` }
       : source,
   );
+  const servers = new Set(sources.map((source) => source.host).filter(Boolean)).size;
   const subtitles: PlayerSubtitle[] = [];
   const best = data.sources[0];
   const originDelay =
@@ -235,6 +236,16 @@ export default function LiveWatch({ channelId }: { channelId: string }) {
           <span className="status-pill status-live">
             <i className="live-dot" /> {sources.length} fuente{sources.length === 1 ? "" : "s"}
           </span>
+          {/* Copies on one server fall together; saying so sets expectations
+              before the match instead of after the first cut. */}
+          {servers > 0 && sources.length > 1 ? (
+            <span
+              className="chip"
+              title="Copias en servidores distintos. Si todas están en uno solo y ese servidor falla, caen juntas."
+            >
+              {servers === 1 ? "1 servidor, sin respaldo" : `${servers} servidores`}
+            </span>
+          ) : null}
           {/* Names what the number actually is. It used to read "Delay
               estimado", which the origin's playlist cannot support: it only
               knows how far its own publishing point is behind its own clock. */}

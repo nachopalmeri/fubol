@@ -15,7 +15,8 @@
     "lint": "eslint src tests",
     "test": "vitest run",
     "test:watch": "vitest",
-    "check": "npm run typecheck && npm run lint && npm run test"
+    "check": "npm run typecheck && npm run lint && npm run test",
+    "fubol": "node ../scripts/fubol.mjs"
   },
   "dependencies": {
     "@vercel/blob": "^2.9.0",
