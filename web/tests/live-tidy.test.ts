@@ -44,3 +44,15 @@ it("keeps the same channel from another source as a backup", () => {
   const out = tidyChannels([ch("1", "ESPN", "Canales", "a"), ch("2", "ESPN", "Canales", "b")]);
   expect(out.map((c) => c.id)).toEqual(["1", "2"]);
 });
+
+describe("m3u source filter", () => {
+  it("keeps only the named channels, by group or name, ignoring accents", async () => {
+    const { matchesSourceFilter } = await import("@/lib/live/m3u");
+    const filter = "El Trece|america tv|FIFA+";
+    expect(matchesSourceFilter({ name: "El Trece (1080p)", group: "General" }, filter)).toBe(true);
+    expect(matchesSourceFilter({ name: "América TV (720p)", group: "General" }, filter)).toBe(true);
+    expect(matchesSourceFilter({ name: "TNT Sports Premium", group: "Sports" }, filter)).toBe(false);
+    expect(matchesSourceFilter({ name: "Cualquiera", group: "Deportes" }, "deportes")).toBe(true);
+    expect(matchesSourceFilter({ name: "Todo", group: "x" }, undefined)).toBe(true);
+  });
+});

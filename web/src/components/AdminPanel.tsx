@@ -972,13 +972,13 @@ export default function AdminPanel({ initialTab = "links" }: { initialTab?: Admi
                 )}
 
                 <div className="field">
-                  <label htmlFor="source-group">Filtro de grupo (opcional)</label>
+                  <label htmlFor="source-group">Filtro de grupo o canal (opcional, varios con |)</label>
                   <input
                     id="source-group"
                     className="input"
                     value={sourceGroup}
                     onChange={(event) => setSourceGroup(event.target.value)}
-                    placeholder="Deportes"
+                    placeholder="Deportes | El Trece | FIFA+"
                   />
                 </div>
                 <div className="field">

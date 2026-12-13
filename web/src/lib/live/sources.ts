@@ -6,7 +6,7 @@ import { getCatalog, getManifest, type AddonMetaPreview } from "../addons";
 import { mutateState, readState } from "../state";
 import type { SourceRecord } from "../state/types";
 import { readIndexSnapshot, writeIndexSnapshot, SNAPSHOT_MAX_AGE_MS } from "./index-snapshot";
-import { entriesToChannels, parseM3u } from "./m3u";
+import { entriesToChannels, matchesSourceFilter, parseM3u } from "./m3u";
 import { fetchXtreamChannels } from "./xtream";
 import type { Channel, LiveSource, LiveSourceConfig, LiveSourceKind } from "./types";
 import { tidyChannels } from "./tidy";
@@ -142,8 +142,7 @@ async function fetchChannels(source: LiveSource, cacheKey: string, staleKey: str
         headers: source.config.headers,
       });
       channels = entriesToChannels(parseM3u(text), source);
-      const filter = source.config.groupFilter?.toLowerCase();
-      if (filter) channels = channels.filter((channel) => channel.group.toLowerCase().includes(filter));
+      channels = channels.filter((channel) => matchesSourceFilter(channel, source.config.groupFilter));
     } else if (source.kind === "xtream") {
       channels = await fetchXtreamChannels(source);
     } else if (source.kind === "hls") {

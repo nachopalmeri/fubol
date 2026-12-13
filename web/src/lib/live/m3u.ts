@@ -147,3 +147,17 @@ export function entriesToChannels(
   }
   return channels;
 }
+
+/**
+ * The source's filter: several terms separated by "|", each matched against
+ * the channel's group or its name, ignoring accents and case. One public
+ * playlist mixes free-to-air channels with restreams nobody authorized;
+ * naming the wanted channels is how only those get in.
+ */
+export function matchesSourceFilter(channel: { group?: string; name?: string }, filter: string | undefined): boolean {
+  const fold = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().trim();
+  const terms = (filter ?? "").split("|").map(fold).filter(Boolean);
+  if (terms.length === 0) return true;
+  const haystack = [fold(channel.group ?? ""), fold(channel.name ?? "")];
+  return terms.some((term) => haystack.some((field) => field.includes(term)));
+}
