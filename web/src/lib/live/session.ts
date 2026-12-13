@@ -93,7 +93,7 @@ async function resolveAddonChannel(channel: Channel): Promise<Candidate[]> {
   return addonCandidates(channel, source, streams);
 }
 
-export async function buildLiveSession(channelId: string, maxSources = 6): Promise<LiveSession> {
+export async function buildLiveSession(channelId: string, maxSources = 12): Promise<LiveSession> {
   const channel = await getChannelById(channelId);
   if (!channel) throw new Error("Canal no encontrado");
 
@@ -203,7 +203,19 @@ export async function buildLiveSession(channelId: string, maxSources = 6): Promi
     const key = `${candidate.relay ? "relay:" : ""}${candidate.url}`;
     if (!unique.has(key)) unique.set(key, candidate);
   }
-  const list = [...unique.values()].slice(0, maxSources);
+  // Every provider gets a seat: the main one used to fill the whole budget
+  // with its own copies (all on one server) and the backups from other
+  // companies were cut before anyone measured them.
+  const bySource = new Map<string, Candidate[]>();
+  for (const candidate of unique.values()) {
+    const key = candidate.channel.sourceId;
+    bySource.set(key, [...(bySource.get(key) ?? []), candidate]);
+  }
+  const perSource = Math.max(2, Math.floor(maxSources / Math.max(1, bySource.size)));
+  const list = diversify(
+    [...bySource.values()].flatMap((group) => group.slice(0, perSource)),
+    (candidate) => candidate.channel.sourceId,
+  ).slice(0, maxSources);
 
   if (list.length === 0) {
     if (setupRequired) throw setupRequired;
