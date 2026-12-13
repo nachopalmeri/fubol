@@ -9,6 +9,8 @@ import { rankProbes } from "./rank";
 import { untilFirstOk } from "./first-ok";
 import { diversify, hostOf } from "./host-health";
 import { detectLanguage, type Lang } from "./language";
+
+const LANG_NAME: Record<Lang, string> = { es: "Español", en: "Inglés", pt: "Portugués", it: "Italiano", de: "Alemán", fr: "Francés" };
 import type { Channel, PlaySource, ProbeResult } from "./types";
 
 export interface LiveSession {
@@ -288,7 +290,7 @@ function toPlaySource(candidate: Candidate, probe: ProbeResult): PlaySource {
       : candidate.relayHeight ?? 720;
   return {
     id: `${candidate.channel.id}:${probe.url.slice(-24)}`,
-    label: `${candidate.relay ? `${candidate.label} · relay` : candidate.label}${lang === "es" ? " · Español" : ""}`,
+    label: `${candidate.relay ? `${candidate.label} · relay` : candidate.label}${lang ? ` · ${LANG_NAME[lang]}` : ""}`,
     url: candidate.relay
       ? signRelayUrl(probe.url, {
           headers: candidate.headers,
