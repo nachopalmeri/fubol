@@ -149,6 +149,11 @@ export async function buildLiveSession(channelId: string, maxSources = 6): Promi
       ),
     );
     for (const list of resolved) candidates.push(...list.slice(0, 3));
+    logger.info("live_session_providers", {
+      channelId,
+      related: related.length,
+      asked: otherAddons.map((item, index) => ({ source: item.sourceName, copies: resolved[index]?.length ?? 0 })),
+    });
     const backups = related.filter(
       (item) => !item.addon && item.sourceId !== channel.sourceId && item.urls.length > 0,
     );
@@ -252,6 +257,13 @@ export async function buildLiveSession(channelId: string, maxSources = 6): Promi
     candidates: list.length,
   });
 
+  const rejected = probes.filter((entry) => !entry.probe.ok);
+  if (rejected.length > 0) {
+    logger.info("live_session_rejected", {
+      channelId,
+      rejected: rejected.map((entry) => ({ source: entry.candidate.channel.sourceName, host: hostOf(entry.probe.url), error: entry.probe.error })),
+    });
+  }
   const sorted = rankProbes(probes);
   const ok = sorted.filter((entry) => entry.probe.ok);
   const failed = sorted.filter((entry) => !entry.probe.ok);
