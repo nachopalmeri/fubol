@@ -96,4 +96,6 @@ export interface PlaySource {
   /** Playback goes through the local ffmpeg relay, which adds its own delay. */
   relayed?: boolean;
   headers?: Record<string, string>;
+  /** Upstream server. Copies on the same host fail together: not redundancy. */
+  host?: string;
 }

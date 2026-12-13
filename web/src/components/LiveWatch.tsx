@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import Player, { type PlayerSource, type PlayerSubtitle } from "./Player";
+import Player, { readHostBook, type PlayerSource, type PlayerSubtitle } from "./Player";
+import { orderForDevice } from "@/lib/live/host-health";
 import { channelLabel, metaLine } from "@/lib/live/display-name";
 import { IconAlert, IconRefresh, IconSpark } from "./icons";
 
@@ -90,7 +91,8 @@ export default function LiveWatch({ channelId }: { channelId: string }) {
             await sleep(1400);
             continue;
           }
-          setData(body);
+          // Copies on servers that kept failing on this device go last.
+          setData({ ...body, sources: orderForDevice(body.sources, readHostBook(), Date.now()) });
           setLoading(false);
           return;
         } catch (reason) {

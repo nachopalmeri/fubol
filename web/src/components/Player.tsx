@@ -4,6 +4,8 @@ import { directFirstLoader } from "@/lib/live/direct-loader";
 import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent, ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type HlsType from "hls.js";
+import { createMeter, liveTargetLatency, noteFirstFrame, notePlaying, noteWaiting, stallVerdict, summarize, type PlaybackMeter } from "@/lib/live/qoe";
+import { noteHost, type HostBook } from "@/lib/live/host-health";
 import LearningPanel from "./LearningPanel";
 import { cuesToVtt, parseCues } from "@/lib/subs/format";
 import { describeSync } from "@/lib/subs/describe";
@@ -46,6 +48,42 @@ export interface PlayerSource {
   p2p?: boolean;
   /** The file itself, whichever addon listed it; alignment is kept per copy. */
   copyId?: string;
+  /** Upstream server of a live copy; copies on one host fail together. */
+  host?: string;
+}
+
+const HOST_BOOK_KEY = "fubol:live-hosts";
+
+export function readHostBook(): HostBook {
+  try {
+    const raw = localStorage.getItem(HOST_BOOK_KEY);
+    return raw ? (JSON.parse(raw) as HostBook) : {};
+  } catch {
+    return {};
+  }
+}
+
+function rememberHost(host: string | undefined, outcome: "good" | "bad") {
+  if (!host) return;
+  try {
+    localStorage.setItem(HOST_BOOK_KEY, JSON.stringify(noteHost(readHostBook(), host, outcome, Date.now())));
+  } catch {
+    // storage may be disabled
+  }
+}
+
+/** One line per copy watched, sent when the copy is left or the page closes. */
+function sendQoe(meter: PlaybackMeter, source: PlayerSource | undefined, reason: string, storageKey: string) {
+  const summary = summarize(meter, Date.now());
+  if (summary.startupMs === null && summary.errors === 0 && reason === "leave") return;
+  const body = JSON.stringify({ channel: storageKey, host: source?.host, label: source?.label, reason, ...summary });
+  try {
+    if (!navigator.sendBeacon?.("/api/live/qoe", new Blob([body], { type: "application/json" }))) {
+      void fetch("/api/live/qoe", { method: "POST", body, keepalive: true, headers: { "content-type": "application/json" } });
+    }
+  } catch {
+    // telemetry never breaks playback
+  }
 }
 
 export interface PlayerSubtitle {
@@ -202,6 +240,10 @@ export default function Player({
   onExhaustedRef.current = onExhausted;
   /** When the frozen picture was last nudged back to the live edge. */
   const softRecoveryAtRef = useRef(0);
+  /** Stalls, start-up and switches of the copy on screen (live only). */
+  const meterRef = useRef<PlaybackMeter>(createMeter(Date.now()));
+  /** Margin the live buffer gained from this copy's stalls. */
+  const stallCountRef = useRef(0);
 
   const [sourceIndex, setSourceIndex] = useState(0);
   const [retryNonce, setRetryNonce] = useState(0);
@@ -335,9 +377,17 @@ export default function Player({
     const nowFailed = failedRef.current.includes(current) ? failedRef.current : [...failedRef.current, current];
     failedRef.current = nowFailed;
     setFailed(nowFailed);
-    // The next source nobody has given up on yet, after this one first.
+    const failedHost = sourcesRef.current[current]?.host;
+    if (mode === "live") {
+      meterRef.current.errors += 1;
+      rememberHost(failedHost, "bad");
+      sendQoe(meterRef.current, sourcesRef.current[current], reason, storageKey);
+    }
+    // The next source nobody has given up on yet, after this one first, and
+    // one on another server before a sibling of the copy that just failed.
     const order = [...Array.from({ length: total }, (_, offset) => (current + 1 + offset) % total)];
-    const next = order.find((index) => index !== current && !nowFailed.includes(index));
+    const open = order.filter((index) => index !== current && !nowFailed.includes(index));
+    const next = open.find((index) => !failedHost || sourcesRef.current[index]?.host !== failedHost) ?? open[0];
     if (next !== undefined && total > 1) {
       setStatus("switching");
       setError(reason);
@@ -403,6 +453,8 @@ export default function Player({
     retriesRef.current = 0;
     lastProgressRef.current = Date.now();
     attemptStartRef.current = Date.now();
+    meterRef.current = createMeter(Date.now());
+    stallCountRef.current = 0;
     playedRef.current = false;
     setElapsedS(0);
     setStatus("loading");
@@ -474,7 +526,8 @@ export default function Player({
       const segmentS = sourceTargetDuration && sourceTargetDuration > 0 ? sourceTargetDuration : 2;
       // Two segments behind the edge: with segments arriving in well under a
       // second straight from the CDN, the third one only added delay.
-      const liveSyncS = Math.min(12, Math.max(3, segmentS * 2));
+      // Each real stall of this copy adds a segment (see lib/live/qoe.ts).
+      const liveSyncS = liveTargetLatency(segmentS, 0);
       const liveBufferS = Math.max(liveSyncS + segmentS * 2, segmentS * 4);
 
       hls = new Hls({
@@ -486,8 +539,13 @@ export default function Player({
         liveSyncDuration: mode === "live" ? liveSyncS : undefined,
         liveMaxLatencyDuration: mode === "live" ? liveSyncS + segmentS * 4 : undefined,
         // hls.js is now the only component adjusting playback rate. A second
-        // governor in this file used to fight it for the whole match.
+        // governor in this file used to fight it for the whole match. After a
+        // stall it is set to 1 (see onStall): racing back to the edge drained
+        // the buffer that had just refilled, which caused the next stall.
         maxLiveSyncPlaybackRate: 1.05,
+        // Never fetch a rendition larger than the player shows: a phone does
+        // not spend its data (and its buffer) on 1080p for a 390 px player.
+        capLevelToPlayerSize: true,
         backBufferLength: mode === "live" ? 30 : 90,
         maxBufferLength: mode === "live" ? liveBufferS : 30,
         maxMaxBufferLength: mode === "live" ? liveBufferS * 2 : 60,
@@ -637,6 +695,12 @@ export default function Player({
     const timer = setInterval(() => {
       const video = videoRef.current;
       if (!video || video.paused || status === "switching" || status === "error") return;
+      // A stall still in progress counts too: the third one need not end
+      // before the copy is left behind.
+      if (meterRef.current.stallStart !== null && stallVerdict(meterRef.current, Date.now(), hasAlternative()) === "switch") {
+        failover.current("La señal se trababa: se pasó a otra copia");
+        return;
+      }
       if (Date.now() - lastProgressRef.current > 10_000) {
         // First the cheap fix: a frozen live picture is usually a gap in the
         // buffer or a player that fell out of the window. Jumping to the live
@@ -1018,6 +1082,60 @@ export default function Player({
     // Only a new pick acts; the index alone repeats on every render.
   }, [pick?.nonce]);
 
+  /* ---------------------------- live quality ----------------------------
+   * A stall that ended: the first one buys more buffer and stops hls.js from
+   * racing back to the edge; repeated ones move to another copy, preferably
+   * on another server. See lib/live/qoe.ts for the rules.
+   * ------------------------------------------------------------------- */
+  const hasAlternative = () => {
+    const current = indexRef.current;
+    return sourcesRef.current.some((_, index) => index !== current && !failedRef.current.includes(index));
+  };
+  const judgeStalls = () => {
+    if (mode !== "live") return;
+    const verdict = stallVerdict(meterRef.current, Date.now(), hasAlternative());
+    if (verdict === "switch") {
+      failover.current("La señal se trababa: se pasó a otra copia");
+      return;
+    }
+    if (verdict !== "more-margin") return;
+    const hls = hlsRef.current;
+    const stalls = meterRef.current.stalls.length;
+    if (!hls || stalls <= stallCountRef.current) return;
+    stallCountRef.current = stalls;
+    const segmentS = source?.targetDuration && source.targetDuration > 0 ? source.targetDuration : 2;
+    const target = liveTargetLatency(segmentS, stalls);
+    try {
+      hls.config.maxLiveSyncPlaybackRate = 1;
+      hls.config.liveMaxLatencyDuration = target + segmentS * 4;
+      hls.config.maxBufferLength = Math.max(hls.config.maxBufferLength, target + segmentS * 2);
+      hls.targetLatency = target;
+    } catch {
+      // older engines: the stall rules still switch copies
+    }
+  };
+  const markWaiting = () => {
+    if (mode === "live" && playedRef.current) noteWaiting(meterRef.current, Date.now());
+  };
+  const markPlaying = () => {
+    if (mode !== "live") return;
+    if (notePlaying(meterRef.current, Date.now())) judgeStalls();
+  };
+
+  // The quality line of the copy on screen also goes out when the page closes.
+  const sendLeaveRef = useRef(() => undefined as void);
+  sendLeaveRef.current = () => {
+    if (mode === "live") sendQoe(meterRef.current, sourcesRef.current[indexRef.current], "leave", storageKey);
+  };
+  useEffect(() => {
+    const leave = () => sendLeaveRef.current();
+    window.addEventListener("pagehide", leave);
+    return () => {
+      window.removeEventListener("pagehide", leave);
+      leave();
+    };
+  }, []);
+
   /* ------------------------------- video UI ------------------------------ */
   const clearStallTimer = () => {
     if (stallTimerRef.current !== null) {
@@ -1073,7 +1191,14 @@ export default function Player({
     lastProgressRef.current = Date.now();
     // Time advancing means it is not buffering, whatever the last event said.
     clearStallTimer();
-    if (!video.paused && video.readyState >= 3 && video.currentTime > 0) playedRef.current = true;
+    if (!video.paused && video.readyState >= 3 && video.currentTime > 0 && !playedRef.current) {
+      playedRef.current = true;
+      if (mode === "live") {
+        noteFirstFrame(meterRef.current, Date.now());
+        rememberHost(sourcesRef.current[indexRef.current]?.host, "good");
+      }
+    }
+    if (meterRef.current.stallStart !== null) markPlaying();
     if (status === "loading") setStatus("playing");
     setCurrent(video.currentTime);
     if (mode === "vod") {
@@ -1347,6 +1472,7 @@ export default function Player({
         }}
         onWaiting={() => {
           if (status === "error" || status === "switching") return;
+          markWaiting();
           // Live HLS with 1 s segments hits `waiting` for a few hundred ms
           // routinely. Only cover the picture once the stall is real.
           const video = videoRef.current;
@@ -1359,6 +1485,7 @@ export default function Player({
         }}
         onPlaying={() => {
           clearStallTimer();
+          markPlaying();
           setStatus("playing");
         }}
         onVolumeChange={() => {

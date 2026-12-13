@@ -7,6 +7,7 @@ import { probeSource } from "./probe";
 import { relayAvailable } from "./relay";
 import { rankProbes } from "./rank";
 import { untilFirstOk } from "./first-ok";
+import { diversify, hostOf } from "./host-health";
 import type { Channel, PlaySource, ProbeResult } from "./types";
 
 export interface LiveSession {
@@ -192,7 +193,12 @@ export async function buildLiveSession(channelId: string, maxSources = 6): Promi
   const ok = sorted.filter((entry) => entry.probe.ok);
   const failed = sorted.filter((entry) => !entry.probe.ok);
 
-  const playSources: PlaySource[] = ok.map(({ candidate, probe }) => toPlaySource(candidate, probe));
+  // Best first, but never two copies from the same server in a row: when a
+  // server chokes, the next try has to be somewhere else.
+  const playSources: PlaySource[] = diversify(
+    ok.map(({ candidate, probe }) => toPlaySource(candidate, probe)),
+    (source) => source.host,
+  );
   // Rejected HTML, gates and unsupported media are not playable fallbacks.
   // Reanalysis can probe a recovered origin again without feeding it to Hls.js.
 
@@ -255,6 +261,7 @@ function toPlaySource(candidate: Candidate, probe: ProbeResult): PlaySource {
     proxied: true,
     relayed: candidate.relay === true,
     headers: candidate.headers,
+    host: hostOf(probe.url),
   };
 }
 
