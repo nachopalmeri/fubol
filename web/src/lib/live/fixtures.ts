@@ -1,4 +1,5 @@
 import { cacheGet, cacheSet } from "../cache";
+import { detectLanguage } from "./language";
 import { env } from "../env";
 import { getSetting } from "../state/settings";
 import { fetchJson, fetchText } from "../http";
@@ -856,7 +857,9 @@ export function matchFixtureChannels(fixture: Fixture, channels: Channel[]): Fix
   const seenNames = new Set<string>();
   const channelsForFixture = scored
     .filter((entry) => entry.score > 0)
-    .sort((a, b) => b.score - a.score)
+    // Spanish narration breaks ties and close calls in the order shown; it
+    // never adds a channel or changes how sure the match is.
+    .sort((a, b) => b.score + spanishBonus(b.channel) - (a.score + spanishBonus(a.channel)))
     .filter((entry) => {
       const name = normalizeChannelName(entry.channel.name);
       if (seenNames.has(name)) return false;
@@ -896,3 +899,7 @@ export function formatKickoffTime(kickoff: number, locale = "es-AR", timeZone = 
 }
 
 export { dateKeyInTz, statusFor, parseIcs, parseIcsDate };
+
+function spanishBonus(channel: Channel): number {
+  return detectLanguage(channel.name, channel.group, channel.sourceName) === "es" ? 10 : 0;
+}

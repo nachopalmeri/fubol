@@ -184,7 +184,7 @@ async function live(words) {
   const hosts = new Set(session.body.sources.map((s) => s.host));
   console.log(dim(`${session.body.sources.length} copias en ${hosts.size} servidor(es) distinto(s) · ${session.body.failed} descartadas`));
   for (const s of session.body.sources) {
-    console.log(`  ${pad(s.score, 4)} ${pad(s.host ?? "?", 26)} ttfb ${pad(fmtMs(s.ttfbMs), 8)} borde ${pad(s.edgeAgeS ?? "?", 5)} seg ${pad(s.targetDuration ?? "?", 3)} ${s.height ? s.height + "p" : ""}`);
+    console.log(`  ${pad(s.score, 4)} ${pad(s.host ?? "?", 26)} ttfb ${pad(fmtMs(s.ttfbMs), 8)} borde ${pad(s.edgeAgeS ?? "?", 5)} seg ${pad(s.targetDuration ?? "?", 3)} ${pad(s.height ? s.height + "p" : "", 6)} ${s.lang ? (s.lang === "es" ? green("español") : s.lang) : dim("idioma ?")}`);
   }
   if (hosts.size < 2) console.log(yellow("  ⚠ sin redundancia real: todas las copias dependen del mismo servidor"));
   for (const note of session.body.notes ?? []) console.log(dim(`  · ${note}`));

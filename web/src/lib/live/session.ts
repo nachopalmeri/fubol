@@ -8,6 +8,7 @@ import { relayAvailable } from "./relay";
 import { rankProbes } from "./rank";
 import { untilFirstOk } from "./first-ok";
 import { diversify, hostOf } from "./host-health";
+import { detectLanguage, type Lang } from "./language";
 import type { Channel, PlaySource, ProbeResult } from "./types";
 
 export interface LiveSession {
@@ -29,6 +30,8 @@ interface Candidate {
   /** The source asks for a relay but this host cannot run one (serverless). */
   relayBlocked?: boolean;
   relayHeight?: number;
+  /** Narration language read from the stream, channel or source name. */
+  lang?: Lang | null;
   /**
    * How to ask the addon for this stream again. Providers that bind the
    * stream token to the caller's IP only accept it from the same address, so
@@ -56,6 +59,7 @@ function addonCandidates(
     candidates.push({
       url: stream.url,
       label: `${source.name}${height ? ` · ${height}p` : ""}`,
+      lang: detectLanguage(stream.name, stream.title, stream.description),
       channel,
       headers: requestHeaders,
       addon: { i: channel.addon!.itemId, t: channel.addon!.type, s: channel.addon!.addonId },
@@ -113,7 +117,13 @@ export async function buildLiveSession(channelId: string, maxSources = 6): Promi
     );
     for (const item of backups) {
       for (const url of item.urls) {
-        candidates.push({ url, label: `${item.sourceName} · respaldo`, channel: item, headers: item.headers });
+        candidates.push({
+          url,
+          label: `${item.sourceName} · respaldo`,
+          lang: detectLanguage(item.name, item.group, item.sourceName),
+          channel: item,
+          headers: item.headers,
+        });
       }
     }
   }
@@ -137,6 +147,7 @@ export async function buildLiveSession(channelId: string, maxSources = 6): Promi
             ? item.sourceName
             : `${item.sourceName} · ${normalizeChannelName(item.name) === normalizeChannelName(channel.name) ? "espejo" : item.name}`,
         channel: item,
+        lang: detectLanguage(item.name, item.group, item.sourceName),
         headers: item.headers,
         relay: wantsRelay && canRelay,
         relayBlocked: wantsRelay && !canRelay,
@@ -210,8 +221,13 @@ export async function buildLiveSession(channelId: string, maxSources = 6): Promi
 
   // Best first, but never two copies from the same server in a row: when a
   // server chokes, the next try has to be somewhere else.
+  // Spanish narration first: for this family it outweighs a few seconds of
+  // delay or a step of resolution. Within each language, the probe's rank.
+  const spanishFirst = [...ok].sort(
+    (a, b) => Number(languageOf(b.candidate, b.probe) === "es") - Number(languageOf(a.candidate, a.probe) === "es"),
+  );
   const playSources: PlaySource[] = diversify(
-    ok.map(({ candidate, probe }) => toPlaySource(candidate, probe)),
+    spanishFirst.map(({ candidate, probe }) => toPlaySource(candidate, probe)),
     (source) => source.host,
   );
   // Copies still answering when the grace ran out used to vanish, even when
@@ -257,7 +273,14 @@ export async function buildLiveSession(channelId: string, maxSources = 6): Promi
   };
 }
 
+function languageOf(candidate: Candidate, probe: ProbeResult): Lang | null {
+  if (candidate.lang) return candidate.lang;
+  const audio = probe.audioLangs ?? [];
+  return audio.includes("es") ? "es" : audio[0] ?? null;
+}
+
 function toPlaySource(candidate: Candidate, probe: ProbeResult): PlaySource {
+  const lang = languageOf(candidate, probe);
   const targetHeight = probe.height && probe.height >= 720
     ? 720
     : probe.height && probe.height > 0
@@ -265,7 +288,7 @@ function toPlaySource(candidate: Candidate, probe: ProbeResult): PlaySource {
       : candidate.relayHeight ?? 720;
   return {
     id: `${candidate.channel.id}:${probe.url.slice(-24)}`,
-    label: candidate.relay ? `${candidate.label} · relay` : candidate.label,
+    label: `${candidate.relay ? `${candidate.label} · relay` : candidate.label}${lang === "es" ? " · Español" : ""}`,
     url: candidate.relay
       ? signRelayUrl(probe.url, {
           headers: candidate.headers,
@@ -303,6 +326,7 @@ function toPlaySource(candidate: Candidate, probe: ProbeResult): PlaySource {
     relayed: candidate.relay === true,
     headers: candidate.headers,
     host: hostOf(probe.url),
+    lang,
   };
 }
 

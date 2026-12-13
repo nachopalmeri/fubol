@@ -1,3 +1,4 @@
+import type { Lang } from "./language";
 import type { EdgeTrust } from "./playlist";
 
 export type { EdgeTrust };
@@ -76,6 +77,8 @@ export interface ProbeResult {
   error?: string;
   gate?: string;
   checkedAt: number;
+  /** Audio languages the HLS master offers (EXT-X-MEDIA TYPE=AUDIO). */
+  audioLangs?: Lang[];
 }
 
 export interface PlaySource {
@@ -98,4 +101,6 @@ export interface PlaySource {
   headers?: Record<string, string>;
   /** Upstream server. Copies on the same host fail together: not redundancy. */
   host?: string;
+  /** Narration language when the provider or the playlist says it. */
+  lang?: Lang | null;
 }

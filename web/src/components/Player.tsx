@@ -50,6 +50,8 @@ export interface PlayerSource {
   copyId?: string;
   /** Upstream server of a live copy; copies on one host fail together. */
   host?: string;
+  /** Narration language, when known ("es" = relato en español). */
+  lang?: string | null;
 }
 
 const HOST_BOOK_KEY = "fubol:live-hosts";
@@ -579,6 +581,9 @@ export default function Player({
 
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
         if (cancelled) return;
+        // A copy with several commentaries starts on the Spanish one.
+        const spanish = hls?.audioTracks.findIndex((track) => /^(es|spa|esp)\b/i.test(track.lang ?? "") || /espa|spanish|castellano|latino/i.test(track.name ?? ""));
+        if (hls && spanish !== undefined && spanish >= 0 && hls.audioTrack !== spanish) hls.audioTrack = spanish;
         setLevels(
           hls?.levels.map((level, index) => ({
             index,

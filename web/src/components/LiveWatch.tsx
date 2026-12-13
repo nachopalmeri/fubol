@@ -213,6 +213,7 @@ export default function LiveWatch({ channelId }: { channelId: string }) {
       : source,
   );
   const servers = new Set(sources.map((source) => source.host).filter(Boolean)).size;
+  const spanishCount = sources.filter((source) => source.lang === "es").length;
   const subtitles: PlayerSubtitle[] = [];
   const best = data.sources[0];
   const originDelay =
@@ -238,6 +239,11 @@ export default function LiveWatch({ channelId }: { channelId: string }) {
           </span>
           {/* Copies on one server fall together; saying so sets expectations
               before the match instead of after the first cut. */}
+          {spanishCount > 0 ? (
+            <span className="chip" title="Copias que el proveedor o el audio marcan en castellano. Van primero.">
+              Relato en español{spanishCount < sources.length ? ` · ${spanishCount} de ${sources.length}` : ""}
+            </span>
+          ) : null}
           {servers > 0 && sources.length > 1 ? (
             <span
               className="chip"
