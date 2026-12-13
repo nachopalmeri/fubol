@@ -32,6 +32,8 @@ Addons (informe completo en `docs/research/addons-2026-12-13.md`): ningún addon
 - [x] Sesión multi-proveedor: un partido de addon consulta el mismo partido en hasta 3 proveedores de otro host (6 s máx.), hasta 12 candidatos repartidos por fuente. Medido Arsenal–Bournemouth: 4 copias/1 servidor → 8 copias/5 servidores/3 proveedores, reproduce.
 - [x] Cada copia dice por qué está en su lugar (Español · s del vivo · resolución · respuesta). Logs nuevos: `live_session_providers`, `live_session_rejected` (ver con `fubol logs 1h live_session_`).
 
+- [x] Regla del usuario (13/12): él decide qué fuentes se suman; se evalúan solo por lo técnico. Sumados de iptv-org: "TV Argentina" (`4658d598b288`, + TNT Sports y TyC Sports) y "Deportes latinos" (`490137fb377f`, categories/sports.m3u: TyC Sports USA, beIN XTRA en Español, Claro Sports, ESPN LatAm, Win Sports). Medido: 22 de 49 canales deportivos respondían; TNT Sports Argentina reproduce desde Vercel (segmentos de 10 s).
+
 Pendientes priorizados:
 1. Juntar línea base real: `node scripts/fubol.mjs qoe 24h` después de un partido (p50/p95 de arranque, cortes/h por servidor).
 2. Segunda fuente independiente de deportes (la TV abierta ya suma, pero no transmite los partidos del proveedor). Buscar fuentes oficiales gratuitas con relato en español.
