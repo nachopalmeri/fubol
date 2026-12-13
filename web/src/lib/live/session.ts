@@ -132,20 +132,22 @@ async function gatherBackups(channel: Channel): Promise<Candidate[]> {
   );
   const related = [...byName, ...byMatch.slice(0, 8)];
   const mainHost = hostOfUrl((await getLiveSource(channel.sourceId))?.url);
-  const seenProviders = new Set<string>([mainHost]);
+  // Up to two listings per provider: PlavioLive lists one match per origin
+  // (RoxieStreams, SportsFree), each on its own servers.
+  const perProvider = new Map<string, number>();
   const otherAddons: { item: Channel; host: string }[] = [];
   const skipped: string[] = [];
   for (const item of related) {
     if (!item.addon || item.sourceId === channel.sourceId) continue;
     const host = hostOfUrl((await getLiveSource(item.sourceId))?.url);
-    if (!host || seenProviders.has(host)) continue;
-    seenProviders.add(host);
+    if (!host || host === mainHost || (perProvider.get(host) ?? 0) >= 2) continue;
+    perProvider.set(host, (perProvider.get(host) ?? 0) + 1);
     if ((providerCooldown.get(host) ?? 0) > Date.now()) {
       skipped.push(item.sourceName ?? host);
       continue;
     }
     otherAddons.push({ item, host });
-    if (otherAddons.length >= 3) break;
+    if (otherAddons.length >= 4) break;
   }
   const resolved = await Promise.all(otherAddons.map(({ item, host }) => resolveBackup(item, host)));
   for (const list of resolved) out.push(...list.slice(0, 3));
