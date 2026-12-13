@@ -1,6 +1,31 @@
 # Fubol — estado de ejecución
 
-Actualizado: 2026-12-12
+Actualizado: 2026-12-13
+
+## Vivo que no se traba · 13/12 (Claude, en producción)
+
+Causa encontrada de "se trababa todo": el reproductor solo cambiaba de copia con la imagen congelada 10 s; los cortes cortos y repetidos nunca lo disparaban, y hls.js aceleraba para volver al borde y vaciaba el buffer (corte → carrera → corte).
+
+- [x] `web/src/lib/live/qoe.ts` (puro, testeado): un corte ≥ 1,2 s agranda el margen un segmento (hasta +3) y frena la aceleración; 3 cortes en 2 min o 15 % del tiempo esperando → otra copia.
+- [x] `web/src/lib/live/host-health.ts`: el servidor intercala copias de servidores distintos; cada dispositivo recuerda servidores que fallaron (vida media 30 min, `localStorage fubol:live-hosts`).
+- [x] Failover prefiere otro servidor; `capLevelToPlayerSize` (no baja 1080p a un celular).
+- [x] Telemetría: cada copia vista manda una línea `live_qoe` (arranque, cortes, % espera, motivo) → `/api/live/qoe` → log de Vercel. Sin almacenamiento ni costo.
+- [x] Redundancia: canal de addon suma el mismo partido de fuentes m3u/hls/xtream; copias lentas (fuera de la gracia de 1,5 s) quedan al final "sin verificar" en vez de perderse.
+- [x] La página del canal muestra "N servidores" o "1 servidor, sin respaldo".
+- [x] Terminal: `node scripts/fubol.mjs` (o `npm run fubol` en web): status, qoe, live <texto> --probe, logs, sources pause/resume, doctor, scripts. Menú con atajos, Tab e historial.
+- Medido: simulación de cortes reales (bloqueando segmentos en el navegador) → cambio de copia y vuelta a reproducir en ~1 s. Línea base real: 1 muestra (arranque 2,2 s); falta juntar partidos.
+- Hallazgo: hoy TODAS las copias de Sports Streams están en un servidor (`papacito.cfd`). No hay redundancia real hasta sumar otra fuente independiente.
+
+Dependencias: rama `nacho/deps-seguridad` (worktree `D:/Dev/fubol-blob`) con overrides `cross-spawn ^7.1.2` y `zod ^4.6.6`: `npm audit --omit=dev` 0, tests/tsc/eslint/build OK, Preview Ready. Sin desplegar a prod; mergear cuando quieras. `@vercel/blob` 2.9.0 ya es la última.
+
+Addons (informe completo en `docs/research/addons-2026-12-13.md`): ningún addon gratis da HLS de fútbol argentino. Worldwide Sports TV, Argentina TV, Maximum Sports y Duck Streams no verificables (sin host ni repo). MediaFusion/AIOStreams/Torrentio = torrents o config por usuario. OpenSubtitles v3 y Torrentio ya estaban. iptv-org: canales de aire con https vivos (El Trece, América, Telefe Internacional, FIFA+); TNT/ESPN Premium ahí son retransmisiones no autorizadas → descartadas.
+
+Pendientes priorizados:
+1. Juntar línea base real: `node scripts/fubol.mjs qoe 24h` después de un partido (p50/p95 de arranque, cortes/h por servidor).
+2. Segunda fuente independiente para redundancia real (candidata autorizada: canales de aire vía iptv-org con filtro por nombre; necesita `config.include` en m3u).
+3. Revocar el token de bypass de Deployment Protection que generó `vercel curl` (Settings → Deployment Protection).
+4. Mergear PR 1 y `nacho/deps-seguridad`.
+5. Medición catálogo→agenda (estimado ≤ 8 min): `node scripts/fubol.mjs live <equipo>` cada minuto desde que el partido aparece en el catálogo del proveedor.
 
 ## Pulido del vivo · 12/12 tarde (Claude, todo en producción)
 - [x] Clubes europeos con nombre en castellano (Bolonia, Niza, Múnich...) cruzan con el catálogo en inglés: Como vs Bolonia pasó de "sin señal" a reproducir.
