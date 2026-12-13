@@ -34,6 +34,9 @@ Addons (informe completo en `docs/research/addons-2026-12-13.md`): ningún addon
 
 - [x] Regla del usuario (13/12): él decide qué fuentes se suman; se evalúan solo por lo técnico. Sumados de iptv-org: "TV Argentina" (`4658d598b288`, + TNT Sports y TyC Sports) y "Deportes latinos" (`490137fb377f`, categories/sports.m3u: TyC Sports USA, beIN XTRA en Español, Claro Sports, ESPN LatAm, Win Sports). Medido: 22 de 49 canales deportivos respondían; TNT Sports Argentina reproduce desde Vercel (segmentos de 10 s).
 
+- [x] Arranque y respaldo (13/12, tarde): los proveedores de respaldo se consultan en paralelo al principal (armado medido 3–6 s → 1,3–2,5 s sin respaldos lentos); si el principal falla o pide esperar, igual se usan los respaldos; un proveedor que falla o tarda >6 s se saltea 2 min (`providerCooldown`, por instancia). El mismo partido se reconoce entre proveedores que nombran distinto a los clubes (`sameMatchName`, tests en `live-same-match.test.ts`), hasta 2 orígenes por proveedor. Medido Brighton–Everton: 5 copias/2 servidores → 9 copias/4 servidores.
+- Nota: `/api/live/channels` corta en 400 canales (el catálogo ya supera eso con los addons nuevos); la grilla y la CLI ven solo los primeros 400. Revisar si la grilla necesita paginar.
+
 Pendientes priorizados:
 1. Juntar línea base real: `node scripts/fubol.mjs qoe 24h` después de un partido (p50/p95 de arranque, cortes/h por servidor).
 2. Segunda fuente independiente de deportes (la TV abierta ya suma, pero no transmite los partidos del proveedor). Buscar fuentes oficiales gratuitas con relato en español.
