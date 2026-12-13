@@ -20,9 +20,12 @@ Dependencias: rama `nacho/deps-seguridad` (worktree `D:/Dev/fubol-blob`) con ove
 
 Addons (informe completo en `docs/research/addons-2026-12-13.md`): ningún addon gratis da HLS de fútbol argentino. Worldwide Sports TV, Argentina TV, Maximum Sports y Duck Streams no verificables (sin host ni repo). MediaFusion/AIOStreams/Torrentio = torrents o config por usuario. OpenSubtitles v3 y Torrentio ya estaban. iptv-org: canales de aire con https vivos (El Trece, América, Telefe Internacional, FIFA+); TNT/ESPN Premium ahí son retransmisiones no autorizadas → descartadas.
 
+- [x] Fuente "TV abierta Argentina" (id `4658d598b288`, m3u de iptv-org filtrado a El Trece | America TV | Telefe Internacional | FIFA+). El Trece medido: 1080p, ~1–2 s detrás del vivo. Pausable desde el panel o `fubol sources pause "TV abierta"`.
+- [x] Relato en español: `web/src/lib/live/language.ts` detecta idioma por nombre/título del stream, canal, fuente y pistas de audio del master; copias en español primero, etiqueta con idioma, chip "Relato en español", el reproductor elige la pista española si hay varias, y la agenda ordena canales en español primero. Hoy el proveedor de deportes no ofrecía copias en español para los partidos en juego (Alemania/Italia/Polonia); una vino marcada en francés.
+
 Pendientes priorizados:
 1. Juntar línea base real: `node scripts/fubol.mjs qoe 24h` después de un partido (p50/p95 de arranque, cortes/h por servidor).
-2. Segunda fuente independiente para redundancia real (candidata autorizada: canales de aire vía iptv-org con filtro por nombre; necesita `config.include` en m3u).
+2. Segunda fuente independiente de deportes (la TV abierta ya suma, pero no transmite los partidos del proveedor). Buscar fuentes oficiales gratuitas con relato en español.
 3. Revocar el token de bypass de Deployment Protection que generó `vercel curl` (Settings → Deployment Protection).
 4. Mergear PR 1 y `nacho/deps-seguridad`.
 5. Medición catálogo→agenda (estimado ≤ 8 min): `node scripts/fubol.mjs live <equipo>` cada minuto desde que el partido aparece en el catálogo del proveedor.
