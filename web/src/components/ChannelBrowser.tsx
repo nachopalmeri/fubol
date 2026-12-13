@@ -71,7 +71,7 @@ export default function ChannelBrowser({ refreshedAt }: { refreshedAt: number })
     const timer = setTimeout(
       () => {
         setFailedSearch(null);
-        const params = new URLSearchParams({ limit: "400" });
+        const params = new URLSearchParams({ limit: "1500" });
         if (search) params.set("q", search);
         fetch(`/api/live/channels?${params.toString()}`, {
           signal: controller.signal,

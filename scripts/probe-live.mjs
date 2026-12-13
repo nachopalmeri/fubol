@@ -75,7 +75,7 @@ async function playable(cookie, source) {
 }
 
 const { cookie } = LINK ? await linkSession(LINK) : await adminSession();
-const list = await fetchText(cookie, "/api/live/channels?limit=400", 60_000);
+const list = await fetchText(cookie, "/api/live/channels?limit=1500", 60_000);
 const channels = JSON.parse(list.text || "{}").channels ?? [];
 const bySource = new Map();
 const wanted = MATCH ? new RegExp(MATCH, "i") : null;
