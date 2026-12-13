@@ -103,6 +103,21 @@ export async function buildLiveSession(channelId: string, maxSources = 6): Promi
     }
   }
 
+  // Real redundancy: the addon's copies usually share one server, so the same
+  // match from another source is the only backup that survives that server
+  // going down. Only sources with fixed URLs (m3u, hls, xtream) are added
+  // here: they cost no extra request to the rate-limited addon provider.
+  if (channel.addon && candidates.length > 0) {
+    const backups = (await relatedChannels(channel, 5)).filter(
+      (item) => !item.addon && item.sourceId !== channel.sourceId && item.urls.length > 0,
+    );
+    for (const item of backups) {
+      for (const url of item.urls) {
+        candidates.push({ url, label: `${item.sourceName} · respaldo`, channel: item, headers: item.headers });
+      }
+    }
+  }
+
   if (candidates.length === 0) {
     const siblings = await relatedChannels(channel, 5);
     const all = [channel, ...siblings];
@@ -199,6 +214,32 @@ export async function buildLiveSession(channelId: string, maxSources = 6): Promi
     ok.map(({ candidate, probe }) => toPlaySource(candidate, probe)),
     (source) => source.host,
   );
+  // Copies still answering when the grace ran out used to vanish, even when
+  // they were the only ones on another server. They go last, unverified: the
+  // player only reaches them after every checked copy failed, and a dead one
+  // fails its manifest in about a second.
+  if (playSources.length > 0) {
+    for (const candidate of first.pending) {
+      playSources.push(
+        toPlaySource(candidate, {
+          url: candidate.url,
+          ok: false,
+          kind: "hls",
+          score: 0,
+          ttfbMs: 0,
+          edgeAgeS: null,
+          edgeTrust: "none",
+          edgeRawS: null,
+          targetDuration: null,
+          live: true,
+          height: null,
+          bitrate: null,
+          error: "Sin verificar: tardó en responder",
+          checkedAt: Date.now(),
+        }),
+      );
+    }
+  }
   // Rejected HTML, gates and unsupported media are not playable fallbacks.
   // Reanalysis can probe a recovered origin again without feeding it to Hls.js.
 
