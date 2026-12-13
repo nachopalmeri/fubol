@@ -93,6 +93,76 @@ async function resolveAddonChannel(channel: Channel): Promise<Candidate[]> {
   return addonCandidates(channel, source, streams);
 }
 
+/**
+ * Providers that just failed or timed out are skipped for a while, so one
+ * dead addon does not add its whole timeout to every viewer's start.
+ */
+const BACKUP_COOLDOWN_MS = 2 * 60_000;
+const providerCooldown = new Map<string, number>();
+
+async function resolveBackup(item: Channel, host: string): Promise<Candidate[]> {
+  const timeout = new Promise<"timeout">((resolve) => setTimeout(() => resolve("timeout"), BACKUP_RESOLVE_MS));
+  try {
+    const result = await Promise.race([resolveAddonChannel(item), timeout]);
+    if (result === "timeout") {
+      providerCooldown.set(host, Date.now() + BACKUP_COOLDOWN_MS);
+      return [];
+    }
+    return result;
+  } catch {
+    providerCooldown.set(host, Date.now() + BACKUP_COOLDOWN_MS);
+    return [];
+  }
+}
+
+/**
+ * Real redundancy: the same match from other providers. Other addon
+ * companies (usually other servers) are asked once each; sources with fixed
+ * URLs (m3u, hls, xtream) cost no request at all.
+ */
+async function gatherBackups(channel: Channel): Promise<Candidate[]> {
+  const channelId = channel.id;
+  const out: Candidate[] = [];
+  const related = await relatedChannels(channel, 8);
+  const mainHost = hostOfUrl((await getLiveSource(channel.sourceId))?.url);
+  const seenProviders = new Set<string>([mainHost]);
+  const otherAddons: { item: Channel; host: string }[] = [];
+  const skipped: string[] = [];
+  for (const item of related) {
+    if (!item.addon || item.sourceId === channel.sourceId) continue;
+    const host = hostOfUrl((await getLiveSource(item.sourceId))?.url);
+    if (!host || seenProviders.has(host)) continue;
+    seenProviders.add(host);
+    if ((providerCooldown.get(host) ?? 0) > Date.now()) {
+      skipped.push(item.sourceName ?? host);
+      continue;
+    }
+    otherAddons.push({ item, host });
+    if (otherAddons.length >= 3) break;
+  }
+  const resolved = await Promise.all(otherAddons.map(({ item, host }) => resolveBackup(item, host)));
+  for (const list of resolved) out.push(...list.slice(0, 3));
+  logger.info("live_session_providers", {
+    channelId,
+    related: related.length,
+    asked: otherAddons.map(({ item }, index) => ({ source: item.sourceName, copies: resolved[index]?.length ?? 0 })),
+    skipped,
+  });
+  for (const item of related) {
+    if (item.addon || item.sourceId === channel.sourceId || item.urls.length === 0) continue;
+    for (const url of item.urls) {
+      out.push({
+        url,
+        label: `${item.sourceName} · respaldo`,
+        lang: detectLanguage(item.name, item.group, item.sourceName),
+        channel: item,
+        headers: item.headers,
+      });
+    }
+  }
+  return out;
+}
+
 export async function buildLiveSession(channelId: string, maxSources = 12): Promise<LiveSession> {
   const channel = await getChannelById(channelId);
   if (!channel) throw new Error("Canal no encontrado");
@@ -103,6 +173,9 @@ export async function buildLiveSession(channelId: string, maxSources = 12): Prom
   let candidates: Candidate[] = [];
 
   const started = Date.now();
+  // Backups are gathered while the main provider answers, not after it, and
+  // they still count when the main provider fails or asks to wait.
+  const backupsPromise = channel.addon ? gatherBackups(channel) : Promise.resolve(null);
   if (channel.addon) {
     try {
       candidates = await resolveAddonChannel(channel);
@@ -120,55 +193,8 @@ export async function buildLiveSession(channelId: string, maxSources = 12): Prom
     }
   }
 
-  // Real redundancy: the addon's copies usually share one server, so the same
-  // match from another source is the only backup that survives that server
-  // going down. Only sources with fixed URLs (m3u, hls, xtream) are added
-  // here: they cost no extra request to the rate-limited addon provider.
-  if (channel.addon && candidates.length > 0) {
-    const related = await relatedChannels(channel, 8);
-    // The same match from another addon provider: a different company,
-    // usually different servers. Only providers on another manifest host
-    // are asked, so the rate-limited main provider gets no extra requests.
-    const mainHost = hostOfUrl((await getLiveSource(channel.sourceId))?.url);
-    const seenProviders = new Set<string>([mainHost]);
-    const otherAddons: Channel[] = [];
-    for (const item of related) {
-      if (!item.addon || item.sourceId === channel.sourceId) continue;
-      const host = hostOfUrl((await getLiveSource(item.sourceId))?.url);
-      if (!host || seenProviders.has(host)) continue;
-      seenProviders.add(host);
-      otherAddons.push(item);
-      if (otherAddons.length >= 3) break;
-    }
-    const resolved = await Promise.all(
-      otherAddons.map((item) =>
-        Promise.race([
-          resolveAddonChannel(item).catch(() => [] as Candidate[]),
-          new Promise<Candidate[]>((resolve) => setTimeout(() => resolve([]), BACKUP_RESOLVE_MS)),
-        ]),
-      ),
-    );
-    for (const list of resolved) candidates.push(...list.slice(0, 3));
-    logger.info("live_session_providers", {
-      channelId,
-      related: related.length,
-      asked: otherAddons.map((item, index) => ({ source: item.sourceName, copies: resolved[index]?.length ?? 0 })),
-    });
-    const backups = related.filter(
-      (item) => !item.addon && item.sourceId !== channel.sourceId && item.urls.length > 0,
-    );
-    for (const item of backups) {
-      for (const url of item.urls) {
-        candidates.push({
-          url,
-          label: `${item.sourceName} · respaldo`,
-          lang: detectLanguage(item.name, item.group, item.sourceName),
-          channel: item,
-          headers: item.headers,
-        });
-      }
-    }
-  }
+  const extra = await backupsPromise;
+  if (extra) candidates.push(...extra);
 
   if (candidates.length === 0) {
     const siblings = await relatedChannels(channel, 5);
