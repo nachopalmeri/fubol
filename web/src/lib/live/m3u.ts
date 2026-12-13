@@ -156,8 +156,12 @@ export function entriesToChannels(
  */
 export function matchesSourceFilter(channel: { group?: string; name?: string }, filter: string | undefined): boolean {
   const fold = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().trim();
-  const terms = (filter ?? "").split("|").map(fold).filter(Boolean);
-  if (terms.length === 0) return true;
+  const all = (filter ?? "").split("|").map(fold).filter(Boolean);
+  // "!Pluto TV" drops what matches; the other terms keep what matches.
+  const excluded = all.filter((term) => term.startsWith("!")).map((term) => term.slice(1).trim()).filter(Boolean);
+  const included = all.filter((term) => !term.startsWith("!"));
   const haystack = [fold(channel.group ?? ""), fold(channel.name ?? "")];
-  return terms.some((term) => haystack.some((field) => field.includes(term)));
+  const hits = (term: string) => haystack.some((field) => field.includes(term));
+  if (excluded.some(hits)) return false;
+  return included.length === 0 || included.some(hits);
 }

@@ -972,7 +972,7 @@ export default function AdminPanel({ initialTab = "links" }: { initialTab?: Admi
                 )}
 
                 <div className="field">
-                  <label htmlFor="source-group">Filtro de grupo o canal (opcional, varios con |)</label>
+                  <label htmlFor="source-group">Filtro de grupo o canal (opcional, varios con |, !texto excluye)</label>
                   <input
                     id="source-group"
                     className="input"

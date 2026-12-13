@@ -55,4 +55,11 @@ describe("m3u source filter", () => {
     expect(matchesSourceFilter({ name: "Cualquiera", group: "Deportes" }, "deportes")).toBe(true);
     expect(matchesSourceFilter({ name: "Todo", group: "x" }, undefined)).toBe(true);
   });
+
+  it("drops what an exclusion names, alone or with inclusions", async () => {
+    const { matchesSourceFilter } = await import("@/lib/live/m3u");
+    expect(matchesSourceFilter({ name: "COPS · Pluto TV", group: "Live Now" }, "!Pluto TV")).toBe(false);
+    expect(matchesSourceFilter({ name: "Arsenal vs Bournemouth · RoxieStreams", group: "Live Now" }, "!Pluto TV")).toBe(true);
+    expect(matchesSourceFilter({ name: "ESPN · Pluto TV", group: "Live Now" }, "ESPN|!Pluto")).toBe(false);
+  });
 });
