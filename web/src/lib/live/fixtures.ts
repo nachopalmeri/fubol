@@ -646,6 +646,24 @@ export function sameTeam(a: string, b: string): boolean {
   return teamTokens(b).some((token) => token.length >= 4 && tokens.has(token));
 }
 
+/** "Arsenal vs Bournemouth · RoxieStreams" → its two sides, or null. */
+export function opponentsFromName(name: string): Opponents | null {
+  const base = cleanMatchName(name.split(/\s+[·|]\s+/)[0] ?? name);
+  if (!looksLikeMatchName(base)) return null;
+  const [home = "", away = ""] = base.split(VERSUS);
+  return { home: home.trim(), away: away.trim() };
+}
+
+/**
+ * Two channel names for the same match, across providers that spell the
+ * clubs differently ("Brighton & Hove Albion vs Everton" ~ "Brighton vs Everton").
+ */
+export function sameMatchName(a: string, b: string): boolean {
+  const left = opponentsFromName(a);
+  const right = opponentsFromName(b);
+  return Boolean(left && right && sameOpponents(left, right));
+}
+
 /**
  * Builds agenda entries from live channels that name a specific match. These
  * carry no kickoff time from the provider, so they are treated as in progress:

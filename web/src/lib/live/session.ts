@@ -2,7 +2,8 @@ import { AddonRateLimited, AddonSetupRequired, getStreams, type RawAddonStream }
 import { signRelayUrl, signStreamUrl, sanitizeHeaders } from "../stream-token";
 import { mapLimit } from "../http";
 import { logger } from "../logger";
-import { getChannelById, getLiveSource, normalizeChannelName, relatedChannels } from "./sources";
+import { getAllChannels, getChannelById, getLiveSource, normalizeChannelName, relatedChannels } from "./sources";
+import { sameMatchName } from "./fixtures";
 import { probeSource } from "./probe";
 import { relayAvailable } from "./relay";
 import { rankProbes } from "./rank";
@@ -123,7 +124,13 @@ async function resolveBackup(item: Channel, host: string): Promise<Candidate[]> 
 async function gatherBackups(channel: Channel): Promise<Candidate[]> {
   const channelId = channel.id;
   const out: Candidate[] = [];
-  const related = await relatedChannels(channel, 8);
+  const byName = await relatedChannels(channel, 8);
+  // Providers spell clubs differently; the match itself is what must agree.
+  const seenIds = new Set(byName.map((item) => item.id));
+  const byMatch = (await getAllChannels()).filter(
+    (item) => item.id !== channel.id && !item.drm && !seenIds.has(item.id) && sameMatchName(item.name, channel.name),
+  );
+  const related = [...byName, ...byMatch.slice(0, 8)];
   const mainHost = hostOfUrl((await getLiveSource(channel.sourceId))?.url);
   const seenProviders = new Set<string>([mainHost]);
   const otherAddons: { item: Channel; host: string }[] = [];
