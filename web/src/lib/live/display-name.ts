@@ -63,10 +63,18 @@ const SECTION_NAMES: Record<string, string> = {
   boxing: "Boxeo",
   volleyball: "Vóley",
   handball: "Handball",
+  "live events": "Eventos en vivo",
+  "live and upcoming": "En vivo y próximos",
+  sports: "Deportes",
+  general: "TV abierta",
+  undefined: "Otros",
 };
 
 export function sectionLabel(group: string): string {
-  return SECTION_NAMES[group.trim().toLowerCase()] ?? group;
+  const key = group.trim().toLowerCase();
+  // Country catalogs name their section after the addon ("TvVoo • Spain").
+  if (/\b(spain|españa|espana)\b/.test(key)) return "España";
+  return SECTION_NAMES[key] ?? group;
 }
 
 /** "Fútbol · Sports Streams", without repeating a section the source name already says. */

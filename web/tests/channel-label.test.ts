@@ -20,6 +20,8 @@ it("shows provider sections in Spanish", () => {
   expect(sectionLabel("Live Now")).toBe("En vivo ahora");
   expect(sectionLabel("Fight (UFC, Boxing)")).toBe("Combate (UFC, boxeo)");
   expect(sectionLabel("Canales")).toBe("Canales");
+  expect(sectionLabel("TvVoo • Spain")).toBe("España");
+  expect(sectionLabel("Live Events")).toBe("Eventos en vivo");
 });
 
 import { metaLine } from "@/lib/live/display-name";
