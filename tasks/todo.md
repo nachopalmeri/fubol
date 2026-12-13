@@ -23,6 +23,15 @@ Addons (informe completo en `docs/research/addons-2026-12-13.md`): ningún addon
 - [x] Fuente "TV abierta Argentina" (id `4658d598b288`, m3u de iptv-org filtrado a El Trece | America TV | Telefe Internacional | FIFA+). El Trece medido: 1080p, ~1–2 s detrás del vivo. Pausable desde el panel o `fubol sources pause "TV abierta"`.
 - [x] Relato en español: `web/src/lib/live/language.ts` detecta idioma por nombre/título del stream, canal, fuente y pistas de audio del master; copias en español primero, etiqueta con idioma, chip "Relato en español", el reproductor elige la pista española si hay varias, y la agenda ordena canales en español primero. Hoy el proveedor de deportes no ofrecía copias en español para los partidos en juego (Alemania/Italia/Polonia); una vino marcada en francés.
 
+- [x] Addons de vivo sumados (13/12, tarde), probados de punta a punta antes (manifest → catálogo → stream → playlist HLS):
+  - PlavioLive · En vivo (`b3a46ecf9347`, addon.plavio.site, catálogo plaviohd-live-tv): ~189 eventos, HLS directo, varios orígenes (RoxieStreams, SportsFree, CricHD).
+  - TvVoo · España (`7b682c63e639`, tvvoo.stremio-italia.eu/cfg-es, vavoo_tv_es, filtro deportes): ~48 canales en castellano (DAZN LaLiga, beIN LaLiga, ESPN Deportes, GOL, Eurosport). Marca idioma por "España".
+  - Stremverse · Eventos (`848bc0803ba2`, stremverse_live_events): ~36–61 eventos, HLS con proxyHeaders (va por /api/stream).
+  - HooFoot · En vivo (`8668e0fc122d`, live-and-upcoming): 0 canales al cargar; revisar o pausar.
+  - Descartados: Argentina TV y NADA TV HLS (dominio sin DNS, muertos), Canales Deportivos (solo externalUrl a páginas web), Nova Channels (pide clave LiveDebrid), Flix-Streams y MediaFusion (vacíos sin config), Worldwide Sports TV / Maximum Sports / Duck Streams / StreamsPPV (sin listado ni manifest).
+- [x] Sesión multi-proveedor: un partido de addon consulta el mismo partido en hasta 3 proveedores de otro host (6 s máx.), hasta 12 candidatos repartidos por fuente. Medido Arsenal–Bournemouth: 4 copias/1 servidor → 8 copias/5 servidores/3 proveedores, reproduce.
+- [x] Cada copia dice por qué está en su lugar (Español · s del vivo · resolución · respuesta). Logs nuevos: `live_session_providers`, `live_session_rejected` (ver con `fubol logs 1h live_session_`).
+
 Pendientes priorizados:
 1. Juntar línea base real: `node scripts/fubol.mjs qoe 24h` después de un partido (p50/p95 de arranque, cortes/h por servidor).
 2. Segunda fuente independiente de deportes (la TV abierta ya suma, pero no transmite los partidos del proveedor). Buscar fuentes oficiales gratuitas con relato en español.
