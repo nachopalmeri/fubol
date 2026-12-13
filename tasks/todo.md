@@ -1,6 +1,92 @@
 # Fubol — estado de ejecución
 
-Actualizado: 2026-11-15
+Actualizado: 2026-12-13
+
+## Vivo que no se traba · 13/12 (Claude, en producción)
+
+Causa encontrada de "se trababa todo": el reproductor solo cambiaba de copia con la imagen congelada 10 s; los cortes cortos y repetidos nunca lo disparaban, y hls.js aceleraba para volver al borde y vaciaba el buffer (corte → carrera → corte).
+
+- [x] `web/src/lib/live/qoe.ts` (puro, testeado): un corte ≥ 1,2 s agranda el margen un segmento (hasta +3) y frena la aceleración; 3 cortes en 2 min o 15 % del tiempo esperando → otra copia.
+- [x] `web/src/lib/live/host-health.ts`: el servidor intercala copias de servidores distintos; cada dispositivo recuerda servidores que fallaron (vida media 30 min, `localStorage fubol:live-hosts`).
+- [x] Failover prefiere otro servidor; `capLevelToPlayerSize` (no baja 1080p a un celular).
+- [x] Telemetría: cada copia vista manda una línea `live_qoe` (arranque, cortes, % espera, motivo) → `/api/live/qoe` → log de Vercel. Sin almacenamiento ni costo.
+- [x] Redundancia: canal de addon suma el mismo partido de fuentes m3u/hls/xtream; copias lentas (fuera de la gracia de 1,5 s) quedan al final "sin verificar" en vez de perderse.
+- [x] La página del canal muestra "N servidores" o "1 servidor, sin respaldo".
+- [x] Terminal: `node scripts/fubol.mjs` (o `npm run fubol` en web): status, qoe, live <texto> --probe, logs, sources pause/resume, doctor, scripts. Menú con atajos, Tab e historial.
+- Medido: simulación de cortes reales (bloqueando segmentos en el navegador) → cambio de copia y vuelta a reproducir en ~1 s. Línea base real: 1 muestra (arranque 2,2 s); falta juntar partidos.
+- Hallazgo: hoy TODAS las copias de Sports Streams están en un servidor (`papacito.cfd`). No hay redundancia real hasta sumar otra fuente independiente.
+
+Dependencias: rama `nacho/deps-seguridad` (worktree `D:/Dev/fubol-blob`) con overrides `cross-spawn ^7.1.2` y `zod ^4.6.6`: `npm audit --omit=dev` 0, tests/tsc/eslint/build OK, Preview Ready. Sin desplegar a prod; mergear cuando quieras. `@vercel/blob` 2.9.0 ya es la última.
+
+Addons (informe completo en `docs/research/addons-2026-12-13.md`): ningún addon gratis da HLS de fútbol argentino. Worldwide Sports TV, Argentina TV, Maximum Sports y Duck Streams no verificables (sin host ni repo). MediaFusion/AIOStreams/Torrentio = torrents o config por usuario. OpenSubtitles v3 y Torrentio ya estaban. iptv-org: canales de aire con https vivos (El Trece, América, Telefe Internacional, FIFA+); TNT/ESPN Premium ahí son retransmisiones no autorizadas → descartadas.
+
+- [x] Fuente "TV abierta Argentina" (id `4658d598b288`, m3u de iptv-org filtrado a El Trece | America TV | Telefe Internacional | FIFA+). El Trece medido: 1080p, ~1–2 s detrás del vivo. Pausable desde el panel o `fubol sources pause "TV abierta"`.
+- [x] Relato en español: `web/src/lib/live/language.ts` detecta idioma por nombre/título del stream, canal, fuente y pistas de audio del master; copias en español primero, etiqueta con idioma, chip "Relato en español", el reproductor elige la pista española si hay varias, y la agenda ordena canales en español primero. Hoy el proveedor de deportes no ofrecía copias en español para los partidos en juego (Alemania/Italia/Polonia); una vino marcada en francés.
+
+- [x] Addons de vivo sumados (13/12, tarde), probados de punta a punta antes (manifest → catálogo → stream → playlist HLS):
+  - PlavioLive · En vivo (`b3a46ecf9347`, addon.plavio.site, catálogo plaviohd-live-tv): ~189 eventos, HLS directo, varios orígenes (RoxieStreams, SportsFree, CricHD).
+  - TvVoo · España (`7b682c63e639`, tvvoo.stremio-italia.eu/cfg-es, vavoo_tv_es, filtro deportes): ~48 canales en castellano (DAZN LaLiga, beIN LaLiga, ESPN Deportes, GOL, Eurosport). Marca idioma por "España".
+  - Stremverse · Eventos (`848bc0803ba2`, stremverse_live_events): ~36–61 eventos, HLS con proxyHeaders (va por /api/stream).
+  - HooFoot · En vivo (`8668e0fc122d`, live-and-upcoming): 0 canales al cargar; revisar o pausar.
+  - Descartados: Argentina TV y NADA TV HLS (dominio sin DNS, muertos), Canales Deportivos (solo externalUrl a páginas web), Nova Channels (pide clave LiveDebrid), Flix-Streams y MediaFusion (vacíos sin config), Worldwide Sports TV / Maximum Sports / Duck Streams / StreamsPPV (sin listado ni manifest).
+- [x] Sesión multi-proveedor: un partido de addon consulta el mismo partido en hasta 3 proveedores de otro host (6 s máx.), hasta 12 candidatos repartidos por fuente. Medido Arsenal–Bournemouth: 4 copias/1 servidor → 8 copias/5 servidores/3 proveedores, reproduce.
+- [x] Cada copia dice por qué está en su lugar (Español · s del vivo · resolución · respuesta). Logs nuevos: `live_session_providers`, `live_session_rejected` (ver con `fubol logs 1h live_session_`).
+
+- [x] Regla del usuario (13/12): él decide qué fuentes se suman; se evalúan solo por lo técnico. Sumados de iptv-org: "TV Argentina" (`4658d598b288`, + TNT Sports y TyC Sports) y "Deportes latinos" (`490137fb377f`, categories/sports.m3u: TyC Sports USA, beIN XTRA en Español, Claro Sports, ESPN LatAm, Win Sports). Medido: 22 de 49 canales deportivos respondían; TNT Sports Argentina reproduce desde Vercel (segmentos de 10 s).
+
+- [x] Arranque y respaldo (13/12, tarde): los proveedores de respaldo se consultan en paralelo al principal (armado medido 3–6 s → 1,3–2,5 s sin respaldos lentos); si el principal falla o pide esperar, igual se usan los respaldos; un proveedor que falla o tarda >6 s se saltea 2 min (`providerCooldown`, por instancia). El mismo partido se reconoce entre proveedores que nombran distinto a los clubes (`sameMatchName`, tests en `live-same-match.test.ts`), hasta 2 orígenes por proveedor. Medido Brighton–Everton: 5 copias/2 servidores → 9 copias/4 servidores.
+- [x] Grilla completa: `/api/live/channels` y la grilla pasaron de tope 400 a 1500 (con 467 canales, "Deportes latinos" y rugby quedaban afuera; ~21 KB gzip el catálogo entero). Secciones de los addons nuevos en castellano (España, Eventos en vivo, Deportes, TV abierta).
+- [x] Filtro de fuente con exclusiones (`!texto`). PlavioLive con `!Pluto TV`: 192 → 72 canales, 0 de Pluto (eran 115 canales de novelas, realities y noticias). Catálogo total 467 → 357.
+
+Pendientes priorizados:
+1. Juntar línea base real: `node scripts/fubol.mjs qoe 24h` después de un partido (p50/p95 de arranque, cortes/h por servidor).
+2. Segunda fuente independiente de deportes (la TV abierta ya suma, pero no transmite los partidos del proveedor). Buscar fuentes oficiales gratuitas con relato en español.
+3. Revocar el token de bypass de Deployment Protection que generó `vercel curl` (Settings → Deployment Protection).
+4. Mergear PR 1 y `nacho/deps-seguridad`.
+5. Medición catálogo→agenda (estimado ≤ 8 min): `node scripts/fubol.mjs live <equipo>` cada minuto desde que el partido aparece en el catálogo del proveedor.
+
+## Pulido del vivo · 12/12 tarde (Claude, todo en producción)
+- [x] Clubes europeos con nombre en castellano (Bolonia, Niza, Múnich...) cruzan con el catálogo en inglés: Como vs Bolonia pasó de "sin señal" a reproducir.
+- [x] Live Now y Hoy sin eventos de deportes ocultos; el mismo canal desde otra fuente se conserva como respaldo.
+- [x] Nombres de canal legibles y secciones en castellano; partidos terminados o suspendidos sin botón Ver; futuros: "Señal por confirmar".
+- [x] Agenda: los días que no son hoy quedan plegados. CLS de /live 0,121 → 0 (pie de página).
+- [x] Géneros en castellano en fichas; búsqueda con nombre accesible y sin ayuda redundante.
+- [x] Enlace para compartir un partido (/live?partido=<id>), hecho por otra sesión.
+- [x] Fuente demo Big Buck Bunny pausada desde el panel (se reactiva con Activar).
+- [ ] Descartado: no descargar catálogos ocultos. Hacen falta para saber qué eventos de Live Now son de hockey o dardos.
+- [ ] Guía de aprendizaje: vault, Efforts/Proyectos/Fubol/Live view polish - 2026-12-12.md
+
+## En vivo · 12/12, publicado en producción
+- [x] Cada canal una vez por sección; se ocultan dardos, cricket, AFL, hockey, fútbol americano, golf, béisbol y snooker. Catálogo en producción: de 250 a 170 canales, 0 repetidos por sección.
+- [ ] Mergear el PR 1 o el próximo deploy de `main` pisa todo lo del 12/12.
+- [x] Horario argentino si el servidor usa UTC. La agenda y los canales se actualizan cada dos minutos con la pestaña visible.
+- [x] El partido exacto tiene prioridad aunque la guía repita un canal. La grilla conserva la última búsqueda válida ante errores y permite reintentar.
+- [x] Los catálogos de addons de vivo se revalidan bajo demanda después de cinco minutos. Las consultas simultáneas comparten el pedido por instancia. Las respuestas de respaldo no se publican como nuevas.
+- [x] Validación local con 314 tests, TypeScript y ESLint sobre los archivos de esta iteración.
+- [ ] Tras el despliegue, medir el tiempo real desde que aparece un evento en el proveedor hasta que figura en la agenda.
+
+## Sin contraseñas por ahora y vivo estable con varios mirando (2026-12-12)
+- [x] **Dos personas mirando ya no tumban la señal**: el proxy le pedía el canal al proveedor en cada refresco (~6 s) y su límite devolvía una página HTML en vez de video. Ahora se comparte una respuesta por 20 s y se descarta el aviso de "Rate limit". Verificado en producción: 2 espectadores, 14 y 13 refrescos, 0 fallas.
+- [x] Desplegado a producción (fubol-five) desde `nacho/fubol-solidez` por CLI. **Mergear el PR 1** o el próximo deploy de `main` lo pisa.
+- [x] **Modo sin contraseñas** (`FUBOL_OPEN_ACCESS=1`): cualquiera entra, los links saltean el PIN, el panel abre sin login. Las URLs de addons se muestran enmascaradas (el token de la cuenta de canales no se expone) y cambiar una URL pide contraseña. Sin la variable vuelve todo como antes. `fubol-casa` arranca abierto (`--con-clave` para pedirla).
+- [x] La lista de canales mostraba 200 de 238 (faltaban dardos y cricket): ahora hasta 400.
+- [x] **Arranque del vivo ~6x más rápido** (medido en producción, FOX Sports 1, servidor recién desplegado): antes la página esperaba el índice de canales y la señal se pedía a los 11,5 s; ahora la página responde en 0,5 s, la señal en 1,75 s y el primer segmento llega a los 2,4 s.
+- [x] **El video viene directo del CDN** (no pasa por Vercel): 0,02-0,9 s por segmento contra 1,0-1,6 s por el proxy; si el CDN falla vuelve al proxy. CSP `connect-src` abre `https:` para eso.
+- [x] Delay: el reproductor se ubica a 12 s del vivo (antes 15 s). El origen del proveedor ya viene ~24-34 s atrasado; eso no depende de la app.
+- [x] Dos espectadores en producción después de los cambios: 11 y 11 refrescos, 0 fallas.
+- [x] **Índice de canales compartido** (Blob, `fubol/channels-index.json`): un servidor nuevo arranca con el último índice completo (<15 min) y lo rehace por detrás. Lista en frío ~1,2 s (antes 2,8 s), en caliente ~0,6 s.
+- [x] El servidor que encontró la señal no se la vuelve a pedir al proveedor para la primera playlist (el token anota la instancia).
+- [x] **El límite del proveedor ya no aparece como "configuración única"**: la sesión responde 429 `provider_busy` y la pantalla muestra cuenta regresiva y reintenta sola. Lo destapó el propio testing (muchos pedidos seguidos); lo que ya se está mirando sigue andando.
+- [x] Activado en Vercel: `FUBOL_OPEN_ACCESS=1` en producción.
+- [ ] Rosario Central vs River no está en el catálogo del proveedor (12/12 14:20). Si no aparece, la app no tiene de dónde sacarlo.
+- [ ] Al terminar las pruebas: sacar `FUBOL_OPEN_ACCESS` y cambiar la contraseña del panel.
+
+## TODO: ver sin home server (pendiente, 2026-12-08)
+Objetivo: que mamá abra Fubol desde el celular y ande aunque la PC de casa esté apagada.
+- [ ] TorBox (debrid, ~USD 3-5/mes): el usuario lo contrata y carga la clave con `scripts/set-torbox-key.ps1` (pregunta oculta). Con eso, películas y series se resuelven en la nube y dejan de depender de TorrServer y de la PC. Después se completa F1.
+- [ ] Medir qué queda dependiendo de la PC: los canales en vivo que piden Referer o headers propios siguen necesitando el relay o el proxy.
+- [ ] Más adelante, alternativa gratis: empaquetar Fubol como app de escritorio o Android con el motor de streaming adentro, como hace Stremio.
+- Por qué hoy hace falta la PC: un navegador no puede bajar torrents, recodificar con ffmpeg ni mandar headers propios. Stremio y Nuvio traen ese servidor dentro de la app o usan debrid.
 
 ## Ver ahora: nunca trabado, fuentes elegibles y subtítulos alineados por copia (2026-11-15)
 - [x] **El reproductor ya no se queda en "Conectando…"**: cada fuente tiene 20 s para mostrar imagen (50 s si es P2P) y después pasa sola a la siguiente que no falló; una película que se queda cargando 30 s también cambia, retomando donde iba. La pantalla dice qué fuente prueba, cuántos segundos lleva, cuándo va a cambiar, y ofrece "Probar otra fuente" a los 6 s. Verificado reteniendo la primera fuente para siempre: a los 50 s pasó a la siguiente.

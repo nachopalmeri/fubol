@@ -1,7 +1,9 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
+import { channelLabel, metaLine, sectionLabel } from "@/lib/live/display-name";
 import { IconRefresh, IconSearch, IconTv } from "./icons";
 
 interface ChannelItem {
@@ -16,58 +18,85 @@ interface ChannelItem {
 interface ChannelsResponse {
   total: number;
   channels: ChannelItem[];
-  error?: string;
 }
 
-export default function ChannelBrowser() {
+function topGroups(channels: ChannelItem[]) {
+  const counts = new Map<string, number>();
+  for (const channel of channels) {
+    counts.set(channel.group, (counts.get(channel.group) ?? 0) + 1);
+  }
+  return [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 12);
+}
+
+const REFRESH_MS = 2 * 60_000;
+
+export function LiveRefresh() {
+  const router = useRouter();
+  useEffect(() => {
+    let last = Date.now();
+    const refresh = () => {
+      if (document.hidden || Date.now() - last < REFRESH_MS) return;
+      last = Date.now();
+      router.refresh();
+    };
+    const timer = window.setInterval(refresh, REFRESH_MS);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [router]);
+  return null;
+}
+
+export default function ChannelBrowser({ refreshedAt }: { refreshedAt: number }) {
+  const router = useRouter();
   const [query, setQuery] = useState("");
   const [group, setGroup] = useState<string | null>(null);
-  const [data, setData] = useState<ChannelsResponse | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const search = query.trim();
+  const [result, setResult] = useState<{
+    search: string;
+    data: ChannelsResponse;
+    groups: [string, number][];
+  } | null>(null);
+  const [failedSearch, setFailedSearch] = useState<string | null>(null);
+  const current = result?.search === search ? result : null;
+  const data = current?.data;
+  const groups = current?.groups ?? [];
+  const failed = failedSearch === search;
   const [nonce, setNonce] = useState(0);
 
   useEffect(() => {
     const controller = new AbortController();
     const timer = setTimeout(
       () => {
-        setLoading(true);
-        setError(null);
-        const params = new URLSearchParams({ limit: "200" });
-        if (query.trim()) params.set("q", query.trim());
+        setFailedSearch(null);
+        const params = new URLSearchParams({ limit: "1500" });
+        if (search) params.set("q", search);
         fetch(`/api/live/channels?${params.toString()}`, {
           signal: controller.signal,
           cache: "no-store",
         })
           .then(async (response) => {
             const body = (await response.json()) as ChannelsResponse;
-            if (!response.ok) throw new Error(body.error ?? "No se pudieron cargar los canales");
-            if (!controller.signal.aborted) setData(body);
-          })
-          .catch((reason: unknown) => {
             if (controller.signal.aborted) return;
-            setError(reason instanceof Error ? reason.message : "No se pudieron cargar los canales");
+            if (!response.ok || !Array.isArray(body.channels)) throw new Error("Invalid channel response");
+            const groups = topGroups(body.channels);
+            setResult({ search, data: body, groups });
+            setGroup((selected) => groups.some(([name]) => name === selected) ? selected : null);
           })
-          .finally(() => {
-            if (!controller.signal.aborted) setLoading(false);
+          .catch(() => {
+            if (!controller.signal.aborted) setFailedSearch(search);
           });
       },
-      query ? 280 : 0,
+      search ? 280 : 0,
     );
 
     return () => {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [query, nonce]);
-
-  const groups = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const channel of data?.channels ?? []) {
-      counts.set(channel.group, (counts.get(channel.group) ?? 0) + 1);
-    }
-    return [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 12);
-  }, [data]);
+  }, [search, nonce, refreshedAt]);
 
   const visible = useMemo(
     () => (data?.channels ?? []).filter((channel) => (group ? channel.group === group : true)),
@@ -90,7 +119,7 @@ export default function ChannelBrowser() {
             aria-label="Buscar canal"
           />
         </div>
-        <button className="icon-btn" onClick={() => setNonce((value) => value + 1)} aria-label="Recargar canales">
+        <button className="icon-btn" onClick={() => router.refresh()} aria-label="Recargar canales y agenda">
           <IconRefresh size={17} />
         </button>
       </div>
@@ -107,20 +136,24 @@ export default function ChannelBrowser() {
               data-active={group === name}
               onClick={() => setGroup(group === name ? null : name)}
             >
-              {name} · {count}
+              {sectionLabel(name)} · {count}
             </button>
           ))}
         </div>
       )}
 
-      {error ? (
-        <div className="empty-state" style={{ border: 0, padding: "28px 12px" }}>
-          <p>{error}</p>
+      {failed && (
+        <div className="channel-note" role="status">
+          <p>{visible.length
+            ? "No se pudo actualizar la lista. Seguís viendo los últimos canales disponibles."
+            : "No se pudieron cargar los canales."}</p>
           <button className="btn btn-ghost btn-sm" onClick={() => setNonce((value) => value + 1)}>
             Reintentar
           </button>
         </div>
-      ) : loading && !data ? (
+      )}
+
+      {failed && !visible.length ? null : !data ? (
         <div className="watch-loading" style={{ minHeight: 220, border: 0, background: "transparent" }}>
           <div className="spinner" />
           <p>Cargando canales…</p>
@@ -137,23 +170,28 @@ export default function ChannelBrowser() {
       ) : (
         <>
           <div className="channel-grid">
-            {visible.map((channel) => (
-              <Link key={channel.id} href={`/watch/live/${channel.id}`} className="channel-card">
-                <span className="channel-logo">
-                  {channel.logo ? (
-                    <img src={channel.logo} alt="" loading="lazy" referrerPolicy="no-referrer" />
-                  ) : (
-                    channel.name.slice(0, 2).toUpperCase()
-                  )}
-                </span>
-                <span className="channel-meta">
-                  <strong>{channel.name}</strong>
-                  <span>
-                    {channel.group} · {channel.sourceName}
+            {visible.map((channel) => {
+              const label = channelLabel(channel.name);
+              const tags = [label.region, label.quality].filter(Boolean).join(" · ");
+              return (
+                <Link key={channel.id} href={`/watch/live/${channel.id}`} className="channel-card" title={channel.name}>
+                  <span className="channel-logo">
+                    {channel.logo ? (
+                      <img src={channel.logo} alt="" loading="lazy" referrerPolicy="no-referrer" />
+                    ) : (
+                      label.name.slice(0, 2).toUpperCase()
+                    )}
                   </span>
-                </span>
-              </Link>
-            ))}
+                  <span className="channel-meta">
+                    <strong>{label.name}</strong>
+                    <span>
+                      {tags ? `${tags} · ` : ""}
+                      {metaLine(channel.group, channel.sourceName)}
+                    </span>
+                  </span>
+                </Link>
+              );
+            })}
           </div>
           <p className="channel-note">
             {visible.length} de {data?.total ?? 0} canales

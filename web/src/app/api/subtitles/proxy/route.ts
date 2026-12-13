@@ -9,7 +9,7 @@ export const dynamic = "force-dynamic";
 
 export async function GET(request: Request): Promise<Response> {
   const token = new URL(request.url).searchParams.get("t");
-  const payload = verifyStreamToken(token);
+  const payload = verifyStreamToken(token, "sub");
   if (!payload) return new Response("Token inválido", { status: 401 });
   const session = await getSession();
   if (!session) return new Response("No autorizado", { status: 401 });

@@ -60,6 +60,14 @@ describe("subsync sidecar address", () => {
     expect((await subsyncStatus()).reachable).toBe(true);
   });
 
+  it("uses the environment address when the published one stopped answering", async () => {
+    process.env.SUBSYNC_URL = base;
+    await setSetting(SUBSYNC_URL_KEY, "http://127.0.0.1:1");
+    await setSetting(SUBSYNC_TOKEN_KEY, null);
+    expect(await subsyncTarget()).toEqual({ base, token: null });
+    expect((await subsyncStatus()).reachable).toBe(true);
+  });
+
   it("reports a sidecar that does not answer", async () => {
     delete process.env.SUBSYNC_URL;
     await setSetting(SUBSYNC_URL_KEY, "http://127.0.0.1:1");

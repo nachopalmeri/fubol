@@ -579,3 +579,94 @@ export async function addonDiagnostics(): Promise<AddonDiagnostic[]> {
     }
   });
 }
+
+/* ------------------------------ Explorar ------------------------------ */
+
+/** Highest IMDb rating first; unrated titles are left out of a "best" list. */
+export function byRating<T extends { imdbRating?: string | number }>(metas: T[]): T[] {
+  return metas
+    .filter((meta) => Number(meta.imdbRating) > 0)
+    .sort((a, b) => Number(b.imdbRating) - Number(a.imdbRating));
+}
+
+export type BrowseSort = "popular" | "best";
+
+export interface BrowseResult {
+  metas: AddonMetaPreview[];
+  /** Genres the catalog can filter by, in the addon's own spelling. */
+  genres: string[];
+  /** False when no catalog offers a genre filter: the page hides the chips. */
+  filterable: boolean;
+}
+
+/** Genres worth a chip, in the order the family looks for them. */
+const BROWSE_GENRES = [
+  "Action", "Comedy", "Drama", "Animation", "Family", "Documentary", "Sci-Fi", "Thriller", "Crime",
+  "Romance", "Horror", "Adventure", "Fantasy",
+];
+
+/**
+ * One catalog filtered by genre and sorted by popularity or rating, for the
+ * Películas and Series screens. Uses the first catalog provider that can
+ * filter by genre (Cinemeta does: its "top" and "imdbRating" catalogs take a
+ * genre); without one it falls back to the home rows, unfiltered.
+ */
+export async function browseVod(
+  type: "movie" | "series",
+  options: { genre?: string; sort?: BrowseSort } = {},
+): Promise<BrowseResult> {
+  const sort = options.sort ?? "popular";
+  const revision = await providerRevision();
+  const key = `vod:browse:v1:${revision}:${type}:${options.genre ?? ""}:${sort}`;
+  const cached = cacheGet<BrowseResult>(key);
+  if (cached) return cached;
+
+  const withManifests = await manifestsFor(await catalogAddons());
+  const candidates = withManifests.flatMap(({ addon, manifest }) =>
+    (manifest.catalogs ?? [])
+      .filter((catalog) => catalog.type === type && catalog.id !== "search" && !BLOCKED.test(`${catalog.id} ${catalog.name}`))
+      .map((catalog) => ({ addon, catalog, genreExtra: catalog.extra?.find((extra) => extra.name === "genre") })),
+  );
+  const withGenre = candidates.filter((entry) => entry.genreExtra?.options?.some((option) => BROWSE_GENRES.includes(option)));
+  const popular = withGenre.find((entry) => /^top$|popular/i.test(entry.catalog.id)) ?? withGenre[0];
+
+  let result: BrowseResult;
+  if (!popular) {
+    const rows = await getHomeRows(30);
+    const seen = new Set<string>();
+    const metas = rows
+      .filter((row) => row.catalog.type === type)
+      .flatMap((row) => row.metas)
+      .filter((meta) => (seen.has(meta.id) ? false : (seen.add(meta.id), true)));
+    result = { metas: sort === "best" ? byRating(metas) : metas, genres: [], filterable: false };
+  } else {
+    const genreOptions = popular.genreExtra?.options ?? [];
+    const genres = BROWSE_GENRES.filter((genre) => genreOptions.includes(genre));
+    const genre = options.genre && genreOptions.includes(options.genre) ? options.genre : undefined;
+    // Cinemeta's "imdbRating" catalog is not ordered by rating (it opens on a
+    // 6.8), so "Mejor puntuadas" pools it with the popular list and sorts here.
+    const sources =
+      sort === "best"
+        ? [popular, withGenre.find((entry) => entry !== popular && entry.addon === popular.addon && /rating/i.test(entry.catalog.id))]
+        : [popular];
+    const lists = await Promise.all(
+      sources
+        .filter((entry): entry is NonNullable<typeof entry> => Boolean(entry))
+        .map((entry) =>
+          withTimeout(getCatalog(entry.addon, type, entry.catalog.id, genre ? { genre } : {}), 8000, "catálogo lento").catch(
+            () => [] as AddonMetaPreview[],
+          ),
+        ),
+    );
+    const seen = new Set<string>();
+    let raw = lists
+      .flat()
+      .filter((meta) => !BLOCKED.test(meta.name ?? ""))
+      .filter((meta) => (seen.has(meta.id) ? false : (seen.add(meta.id), true)));
+    if (sort === "best") raw = byRating(raw);
+    const metas = await filterAvailable(raw.slice(0, 48), revision, { streams: probeVodStreams, meta: getVodMeta }, 8_000);
+    result = { metas: sort === "best" ? byRating(metas) : metas, genres, filterable: genres.length > 0 };
+  }
+  cacheSet(key, result, 10 * 60_000);
+  return result;
+}

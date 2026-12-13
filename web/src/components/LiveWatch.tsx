@@ -1,8 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import Player, { type PlayerSource, type PlayerSubtitle } from "./Player";
+import Player, { readHostBook, type PlayerSource, type PlayerSubtitle } from "./Player";
+import { orderForDevice } from "@/lib/live/host-health";
+import { channelLabel, metaLine } from "@/lib/live/display-name";
 import { IconAlert, IconRefresh, IconSpark } from "./icons";
 
 interface SessionResponse {
@@ -23,9 +25,19 @@ export default function LiveWatch({ channelId }: { channelId: string }) {
   const [data, setData] = useState<SessionResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [setupUrl, setSetupUrl] = useState<string | null>(null);
+  // The provider's own "wait N min": retried by itself when it ends, instead
+  // of a second request right away that only extends the wait.
+  const [busyUntil, setBusyUntil] = useState<number | null>(null);
+  const [now, setNow] = useState(() => Date.now());
   const [loading, setLoading] = useState(true);
   const [attempt, setAttempt] = useState(1);
   const [nonce, setNonce] = useState(0);
+
+  // The player library is only needed once a signal is found, but loading it
+  // then added its download to every start. Fetch it while the server looks.
+  useEffect(() => {
+    void import("hls.js");
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -33,6 +45,7 @@ export default function LiveWatch({ channelId }: { channelId: string }) {
     setLoading(true);
     setError(null);
     setSetupUrl(null);
+    setBusyUntil(null);
     setAttempt(1);
 
     const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -49,20 +62,37 @@ export default function LiveWatch({ channelId }: { channelId: string }) {
             signal: controller.signal,
             cache: "no-store",
           });
-          const body = (await response.json()) as SessionResponse & { error?: string; code?: string; configureUrl?: string };
+          // A gateway timeout answers with an HTML page, not JSON.
+          const body = (await response.json().catch(() => null)) as
+            | (SessionResponse & { error?: string; code?: string; configureUrl?: string; retryAfterS?: number })
+            | null;
           if (cancelled) return;
+          if (!body) {
+            throw new Error(
+              response.status >= 500
+                ? "El servidor tardó demasiado en abrir el canal. Probá de nuevo en unos segundos."
+                : "No se pudo abrir el canal",
+            );
+          }
           if (body.code === "source_setup_required" && body.configureUrl) {
             try {
               const url = new URL(body.configureUrl);
               if (url.protocol === "https:") setSetupUrl(url.toString());
             } catch { /* Never render an invalid upstream action URL. */ }
           }
+          if (body.code === "provider_busy") {
+            setBusyUntil(Date.now() + Math.min(30 * 60, Math.max(15, body.retryAfterS ?? 60)) * 1000);
+            setError(body.error ?? "El proveedor pidió esperar un momento.");
+            setLoading(false);
+            return;
+          }
           if (!response.ok) throw new Error(body.error ?? "No se pudo abrir el canal");
           if (body.sources.length === 0 && round === 1) {
             await sleep(1400);
             continue;
           }
-          setData(body);
+          // Copies on servers that kept failing on this device go last.
+          setData({ ...body, sources: orderForDevice(body.sources, readHostBook(), Date.now()) });
           setLoading(false);
           return;
         } catch (reason) {
@@ -86,6 +116,38 @@ export default function LiveWatch({ channelId }: { channelId: string }) {
 
   const retry = useCallback(() => setNonce((value) => value + 1), []);
 
+  useEffect(() => {
+    if (!busyUntil) return;
+    const timer = setInterval(() => {
+      const current = Date.now();
+      setNow(current);
+      if (current >= busyUntil) {
+        clearInterval(timer);
+        setNonce((value) => value + 1);
+      }
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [busyUntil]);
+
+  // When the player runs out of sources it asks for a new session by itself.
+  // Bounded, so a channel that is really down ends in the error screen instead
+  // of asking the provider for ever: 4 tries in 10 minutes, 20 s apart.
+  const refreshes = useRef<number[]>([]);
+  const refreshSession = useCallback(() => {
+    const now = Date.now();
+    const recent = refreshes.current.filter((at) => now - at < 10 * 60_000);
+    if (recent.length >= 4 || (recent.length > 0 && now - recent[recent.length - 1]! < 20_000)) {
+      refreshes.current = recent;
+      return false;
+    }
+    refreshes.current = [...recent, now];
+    setNonce((value) => value + 1);
+    return true;
+  }, []);
+  useEffect(() => {
+    refreshes.current = [];
+  }, [channelId]);
+
   if (loading) {
     return (
       <div className="watch-loading">
@@ -96,8 +158,23 @@ export default function LiveWatch({ channelId }: { channelId: string }) {
     );
   }
 
+  if (busyUntil) {
+    const left = Math.max(0, Math.ceil((busyUntil - now) / 1000));
+    return (
+      <div className="watch-loading" role="status">
+        <div className="spinner" />
+        <p>El proveedor pidió esperar un momento</p>
+        <small>
+          {error} Reintento solo en {Math.floor(left / 60)}:{String(left % 60).padStart(2, "0")}.
+        </small>
+      </div>
+    );
+  }
+
   if (error || !data || data.sources.length === 0) {
-    const setupRequired = Boolean(setupUrl) || /configur|actualizar/i.test(error ?? "");
+    // Only the provider's own setup answer means configuration; "no sources
+    // configured" matched the old text check and sent people to the panel.
+    const setupRequired = Boolean(setupUrl) || /necesita actualizarse/i.test(error ?? "");
     return (
       <div className="empty-state">
         <IconAlert size={30} />
@@ -135,6 +212,8 @@ export default function LiveWatch({ channelId }: { channelId: string }) {
       ? { ...source, label: `${source.label} · sin verificar` }
       : source,
   );
+  const servers = new Set(sources.map((source) => source.host).filter(Boolean)).size;
+  const spanishCount = sources.filter((source) => source.lang === "es").length;
   const subtitles: PlayerSubtitle[] = [];
   const best = data.sources[0];
   const originDelay =
@@ -145,10 +224,11 @@ export default function LiveWatch({ channelId }: { channelId: string }) {
       <Player
         sources={sources}
         mode="live"
-        title={data.channel.name}
-        subtitle={`${data.channel.group} · ${data.channel.sourceName}`}
+        title={channelLabel(data.channel.name).name}
+        subtitle={metaLine(data.channel.group, data.channel.sourceName)}
         storageKey={`live:${channelId}`}
         subtitles={subtitles}
+        onExhausted={refreshSession}
         autoPlay
       />
 
@@ -157,6 +237,21 @@ export default function LiveWatch({ channelId }: { channelId: string }) {
           <span className="status-pill status-live">
             <i className="live-dot" /> {sources.length} fuente{sources.length === 1 ? "" : "s"}
           </span>
+          {/* Copies on one server fall together; saying so sets expectations
+              before the match instead of after the first cut. */}
+          {spanishCount > 0 ? (
+            <span className="chip" title="Copias que el proveedor o el audio marcan en castellano. Van primero.">
+              Relato en español{spanishCount < sources.length ? ` · ${spanishCount} de ${sources.length}` : ""}
+            </span>
+          ) : null}
+          {servers > 0 && sources.length > 1 ? (
+            <span
+              className="chip"
+              title="Copias en servidores distintos. Si todas están en uno solo y ese servidor falla, caen juntas."
+            >
+              {servers === 1 ? "1 servidor, sin respaldo" : `${servers} servidores`}
+            </span>
+          ) : null}
           {/* Names what the number actually is. It used to read "Delay
               estimado", which the origin's playlist cannot support: it only
               knows how far its own publishing point is behind its own clock. */}

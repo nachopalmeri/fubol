@@ -11,6 +11,51 @@ export interface OffsetEstimate {
   confidence: number;
   score: number;
   overlapSeconds: number;
+  /** False when the line starts show drift: no single shift fixes the track. */
+  constant?: boolean;
+}
+
+/*
+ * Constant-shift check. The idea and the drift ceiling come from Stremio's
+ * subtitle auto sync (stremio-core, src/models/player/subtitle_alignment.rs,
+ * MIT License, Copyright (c) Smart Code OOD): a track is only "synced" if one
+ * shift holds over the whole runtime, with a slope under 0.4 % (a 23.976 vs
+ * 25 fps track drifts about 4 %). Stremio measures against speech onsets;
+ * here the reference is another subtitle that may be in another language
+ * and split differently, so instead of matching line starts this measures
+ * the shift separately on each half of the target and compares the two.
+ */
+/** Below this, two halves disagree only by how lines were split. */
+const HALVES_NOISE_MS = 1500;
+const MIN_HALF_CUES = 40;
+const MIN_HALF_CONFIDENCE = 0.3;
+
+export interface ShiftShape {
+  constant: boolean;
+  /** Offsets measured on the first and second half, when both were usable. */
+  halves: [number, number] | null;
+  slope: number | null;
+}
+
+export function checkConstantShift(reference: SubtitleCue[], target: SubtitleCue[], maxOffsetMs = 120_000): ShiftShape {
+  const sorted = [...target].sort((a, b) => a.start - b.start);
+  const middle = Math.floor(sorted.length / 2);
+  const first = sorted.slice(0, middle);
+  const second = sorted.slice(middle);
+  if (first.length < MIN_HALF_CUES || second.length < MIN_HALF_CUES) {
+    return { constant: true, halves: null, slope: null };
+  }
+  const a = measureOffset(reference, first, { maxOffsetMs });
+  const b = measureOffset(reference, second, { maxOffsetMs });
+  if (a.confidence < MIN_HALF_CONFIDENCE || b.confidence < MIN_HALF_CONFIDENCE) {
+    return { constant: true, halves: null, slope: null };
+  }
+  const centre = (cues: SubtitleCue[]) => (cues[0]!.start + cues[cues.length - 1]!.end) / 2;
+  const span = Math.max(1, centre(second) - centre(first));
+  const gap = b.offsetMs - a.offsetMs;
+  const slope = gap / span;
+  const constant = Math.abs(gap) <= HALVES_NOISE_MS;
+  return { constant, halves: [a.offsetMs, b.offsetMs], slope: Number(slope.toFixed(5)) };
 }
 
 const MAX_DURATION_MS = 4 * 3600_000;
@@ -55,7 +100,7 @@ function countOnes(values: Uint8Array): number {
  * Coarse pass at 1 s over ±120 s, then a 100 ms refinement around the best
  * coarse lag. O(n·lags) but n is capped at 4 h and lags at 240, so it is fast.
  */
-export function estimateOffset(
+function measureOffset(
   reference: SubtitleCue[],
   target: SubtitleCue[],
   options: { maxOffsetMs?: number; coarseStepMs?: number; fineStepMs?: number } = {},
@@ -116,4 +161,20 @@ export function estimateOffset(
     score: Number(fineBestScore.toFixed(3)),
     overlapSeconds: Math.round(overlapSeconds),
   };
+}
+
+/**
+ * `measureOffset` plus the constant-shift check: a single shift cannot fix a
+ * track cut for another frame rate or edition, so such a comparison is not
+ * evidence at all.
+ */
+export function estimateOffset(
+  reference: SubtitleCue[],
+  target: SubtitleCue[],
+  options: { maxOffsetMs?: number; coarseStepMs?: number; fineStepMs?: number } = {},
+): OffsetEstimate {
+  const estimate = measureOffset(reference, target, options);
+  if (estimate.confidence === 0) return estimate;
+  const shape = checkConstantShift(reference, target, options.maxOffsetMs);
+  return shape.constant ? { ...estimate, constant: true } : { ...estimate, confidence: 0, constant: false };
 }

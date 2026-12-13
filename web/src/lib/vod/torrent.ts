@@ -227,8 +227,7 @@ export function webPlayableBonus(haystack: string): number {
   if (/\bmp4\b/.test(text)) bonus += 12;
   if (/\bx264\b|\bh\.?264\b|\bavc\b/.test(text)) bonus += 10;
   if (/\baac\b/.test(text)) bonus += 4;
-  // A torrent nobody is seeding will never finish buffering.
-  const seeds = /👤\s*(\d+)/.exec(haystack);
-  if (seeds?.[1]) bonus += Math.min(10, Number(seeds[1]) / 50);
+  // Seeders are scored by the caller, from the parsed release, so they count
+  // once whichever way the addon states them.
   return bonus;
 }

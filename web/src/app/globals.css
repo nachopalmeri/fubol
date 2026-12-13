@@ -3277,11 +3277,26 @@ body:has(.login-page) .site-foot {
     padding: 0 4px;
   }
 
-  .player-panel {
-    left: 6px;
-    right: 6px;
+  /* A phone's player is shorter than the menu: it opens as a sheet over the
+     bottom of the screen instead of spilling out above the video. */
+  .player-panel,
+  .player-panel-right {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
     width: auto;
-    bottom: 52px;
+    max-height: min(70vh, 560px);
+    padding: 16px 16px calc(16px + env(safe-area-inset-bottom));
+    border-radius: 18px 18px 0 0;
+    border-bottom: 0;
+    z-index: 60;
+  }
+
+  /* The player is its own stacking context, so the sheet cannot rise above
+     the tab bar by z-index: the bar steps aside while a menu is open. */
+  body:has(.player-panel) .bottom-nav {
+    display: none;
   }
 
   .title-hero {
@@ -3549,3 +3564,24 @@ body::before { display: none; }
   .player-starting-title { font-size: 14px; }
   .source-row-name { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-height: 1.35; }
 }
+
+/* Subtitle sync: busy ring on the button, tap-a-line list, other languages. */
+.icon-btn.is-busy { position: relative; }
+.icon-btn.is-busy::after {
+  content: "";
+  position: absolute;
+  inset: 3px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  border-top-color: var(--lime);
+  animation: sub-sync-spin 0.9s linear infinite;
+  pointer-events: none;
+}
+@keyframes sub-sync-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .icon-btn.is-busy::after { animation: none; border-color: var(--lime-line); opacity: 0.6; }
+}
+.tap-sync { display: grid; gap: 6px; margin: 10px 0 4px; }
+.tap-line { text-align: left; line-height: 1.35; white-space: normal; min-height: 44px; }
+.tap-actions { display: flex; gap: 8px; justify-content: flex-end; }
+.panel-item-more { color: var(--muted); font-size: 13px; }
