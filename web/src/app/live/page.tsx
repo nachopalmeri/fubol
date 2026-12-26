@@ -8,7 +8,7 @@ import {
   getFavoriteFixtures,
   getFixtures,
   liveFixtures,
-  matchFixtureChannels,
+  createFixtureMatcher,
   mergeChannelFixtures,
   sameTeam,
   type Fixture,
@@ -66,7 +66,7 @@ export default async function LivePage({ searchParams }: {
   const now = Date.now();
   const live = liveFixtures(fixtures, now);
   const isAdmin = session.role === "admin";
-  const match = (fixture: Fixture) => matchFixtureChannels(fixture, channels);
+  const match = createFixtureMatcher(channels);
 
   // The agenda shows what is not already on the live shelf: upcoming first,
   // then today's results.

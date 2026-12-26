@@ -1,5 +1,5 @@
 import { json, requireSession, route } from "@/lib/api";
-import { getFixtures, matchFixtureChannels, mergeChannelFixtures } from "@/lib/live/fixtures";
+import { createFixtureMatcher, getFixtures, mergeChannelFixtures } from "@/lib/live/fixtures";
 import { getAllChannels } from "@/lib/live/sources";
 
 export const runtime = "nodejs";
@@ -18,8 +18,9 @@ export const GET = route("live_events", async (request) => {
   const fixtures = mergeChannelFixtures(scheduled, channels);
   if (!withChannels) return json({ fixtures });
 
+  const matchFixture = createFixtureMatcher(channels);
   const enriched = fixtures.map((fixture) => {
-    const match = matchFixtureChannels(fixture, channels);
+    const match = matchFixture(fixture);
     return {
       ...fixture,
       channelCount: match.channels.length,
