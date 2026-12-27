@@ -85,7 +85,11 @@ try{
   await page.keyboard.press('c');assert.equal(await page.locator('#lang').inputValue(),'es');
   const began=Date.now();
   await page.selectOption('#source','library');
-  await done('Español: sincronizado');
+  // The Spanish track was cut for another edition: proposed, applied on request.
+  await done('No lo pude confirmar');
+  assert.notEqual(await at(truth.es[70].start+150),truth.es[70].text,'a cut must not apply itself');
+  await page.click('#propose');
+  await done('Corrección aplicada');
   report.firstSyncMs=Date.now()-began;
   await follows('es',[3,29,31,59,61,88]);
   await at(20000);

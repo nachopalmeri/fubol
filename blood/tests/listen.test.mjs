@@ -48,6 +48,15 @@ test('what the audio alone refuses is placed by its words',async()=>{
   assert.ok(Math.max(...got.map((c,i)=>Math.abs(c.start-spoken[i].start)))<=900);
   assert.equal(calls,1);
 });
+test('a cut the words confirm is applied, one they do not is only proposed',async()=>{
+  const cut=words=>vtt(spoken.map((c,i)=>({start:c.start+(i<45?3000:15000),end:c.end+(i<45?3000:15000),text:words(c,i)})));
+  const track=cut(c=>c.text);
+  const answer=await until('/api/subtitles/autosync',{id:'orbita',lang:'es',text:track});
+  assert.equal(answer.status,'ok',JSON.stringify(answer));
+  assert.ok(Math.max(...retime(track,answer).map((c,i)=>Math.abs(c.start-spoken[i].start)))<=900);
+  const other=await until('/api/subtitles/autosync',{id:'orbita',lang:'es',text:cut((c,i)=>'otras palabras '+(i*101))});
+  assert.equal(other.status,'unconfirmed',JSON.stringify(other));
+});
 test('words that were never said do not move anything',async()=>{
   const next=random(3);
   const answer=await until('/api/subtitles/autosync',{id:'orbita',lang:'es',text:smeared((c,i)=>'otra historia '+i+' con '+Math.floor(next()*1e6))});

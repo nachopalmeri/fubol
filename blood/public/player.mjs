@@ -106,7 +106,7 @@ export async function mount(core,prefs,api,msg){
   };
   $('#source').onchange=e=>{
     localStorage.setItem('fubol-source:'+key,e.target.value);
-    custom=null;$('#sync').textContent='';load(e.target.value);
+    custom=null;$('#sync').textContent='';discard();load(e.target.value);
   };
   // Audio of a file on this device, decoded and measured here. Nothing is uploaded.
   async function localSync(text){
@@ -125,7 +125,9 @@ export async function mount(core,prefs,api,msg){
       let sum=0;for(const channel of channels)sum+=channel[i];
       pcm[i]=Math.max(-32768,Math.min(32767,sum/channels.length*32767));
     }
-    return align.sync(align.levels(new Uint8Array(pcm.buffer)),text);
+    const answer=align.sync(align.levels(new Uint8Array(pcm.buffer)),text);
+    // Same rule as the server: a claimed cut is never applied unasked.
+    return answer.status==='ok'&&answer.segments.length>1?{status:'unconfirmed',proposal:answer}:answer;
   }
   const describe=a=>{
     const s=v=>(v>0?'+':'')+(v/1000).toLocaleString('es-AR',{maximumFractionDigits:2})+' s';
@@ -139,9 +141,21 @@ export async function mount(core,prefs,api,msg){
   const recall=track=>{
     try{const saved=JSON.parse(localStorage.getItem(kept(track)));return saved?.text===stamp(raw[track])?saved.answer:null}catch{return null}
   };
+  // Corrections the aligner would not apply by itself; the viewer may try them.
+  const proposals=new Map();
+  const discard=()=>{proposals.clear();$('#propose').hidden=true};
+  $('#propose').onclick=()=>{
+    for(const [track,answer] of proposals){
+      aligned[track]=answer;
+      localStorage.setItem(kept(track),JSON.stringify({text:stamp(raw[track]),answer}));
+    }
+    discard();renderTrack();adjust(0);
+    $('#sync').textContent='Corrección aplicada sin confirmar. Si quedó peor, tocá Restablecer.';
+  };
   // Never replaces timing unless the aligner is confident about the whole track.
   async function autosync(asked){
     const wanted=shown(),run=++generation,lines=[];
+    discard();
     if(!wanted.length)return;
     for(const track of wanted){
       const name={es:'Español',en:'Inglés',custom:'Archivo'}[track];
@@ -160,19 +174,28 @@ export async function mount(core,prefs,api,msg){
         }
       }catch{answer=recall(track)??{status:'error'}}
       if(run!==generation)return;
+      // A proposal the viewer already accepted for this exact text stays accepted.
+      if(answer.status==='unconfirmed'){
+        const chosen=recall(track);
+        if(chosen&&JSON.stringify(chosen.segments)===JSON.stringify(answer.proposal.segments))answer=chosen;
+      }
       if(answer.status==='ok'){
         const already=answer.num===answer.den&&answer.segments.length===1&&Math.abs(answer.segments[0].offset)<150;
         aligned[track]=already?undefined:answer;
         localStorage.setItem(kept(track),JSON.stringify({text:stamp(raw[track]),answer}));
         renderTrack();if(asked)adjust(0);
         lines.push(name+(already?': ya estaba sincronizado.':': sincronizado con el audio ('+describe(answer)+').'));
+      }else if(answer.status==='unconfirmed'){
+        lines.push(name+': parece que este video tiene una escena de más o de menos ('+describe(answer.proposal)+'). No lo pude confirmar y dejé los tiempos como estaban.');
+        proposals.set(track,answer.proposal);
       }else lines.push(name+': no pude sincronizar con seguridad, dejé los tiempos como estaban.');
     }
     if(lines.length)$('#sync').textContent=lines.join(' ');
+    $('#propose').hidden=!proposals.size;
   }
   $('#lang').onchange=e=>{
     language=e.target.value;localStorage.setItem('fubol-demo-language',language);localStorage.setItem('fubol-language:'+key,language);
-    custom=null;generation++;$('#sync').textContent='';renderTrack();
+    custom=null;generation++;$('#sync').textContent='';discard();renderTrack();
     $('#source').value=used[language==='en'?'en':'es']??'';
     if(!own&&!live)autosync(false);
   };
@@ -197,7 +220,7 @@ export async function mount(core,prefs,api,msg){
     adjust(offset+Number(b.dataset.shift));
   });
   $('#reset').onclick=()=>{
-    generation++;
+    generation++;discard();
     for(const track of shown()){delete aligned[track];localStorage.setItem(optOut(track),'1')}
     renderTrack();adjust(0);$('#sync').textContent='Volviste a los tiempos originales del archivo.';
   };

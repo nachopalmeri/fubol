@@ -353,6 +353,7 @@ export async function start({port=3001,memory=false,admin=false,hls,delay=15,fai
           track,lang:data.lang,
           sync:async(text,heard)=>heard?jobs.sync(await loudnessOf(name),text,heard):cached('verdict:'+key,3600000,async()=>jobs.sync(await loudnessOf(name),text)),
           listen:ears&&(lang=>ears.heard(video(name),edition(name),lang)),
+          starts:(text,a)=>JSON.parse(core('retime',{text,x:a.num,y:a.den,query:JSON.stringify(a.segments)})).map(c=>c.start),
         });
         if(answer.status==='listening')return json(answer);
         if(answer.status==='ok'){put.run(viewer,key,JSON.stringify(answer));trim.run(viewer,MAX_STORED)}

@@ -169,6 +169,28 @@ priv fn settle(sig: Signal, list: Vec<Span>, around: i64) -> i64 {
     best.off
 }
 
+priv fn prefers(sig: Signal, run: [Span], own: i64, other: i64) -> bool {
+    let kept: Vec<Span> = []
+    for span in run {
+        kept.push(Span { start: span.start, end: span.end })
+    }
+    let mine: Vec<Span> = []
+    for span in run {
+        mine.push(Span { start: span.start, end: span.end })
+    }
+    let value = total(sig, mine, own)
+    let rival = total(sig, kept, settle_near(sig, run, other))
+    value > 0 && value - rival >= value / 10
+}
+
+priv fn settle_near(sig: Signal, run: [Span], around: i64) -> i64 {
+    let list: Vec<Span> = []
+    for span in run {
+        list.push(Span { start: span.start, end: span.end })
+    }
+    settle(sig, list, around)
+}
+
 priv fn tie(levels: [u8], cues: Vec<Cue>, heard: Vec<Cue>) -> Alignment {
     if cues.len() < 8 { return Alignment { status: "too-few-lines" } }
     if cues.len() > 2500 { return Alignment { status: "too-many-lines" } }
@@ -250,6 +272,19 @@ priv fn tie(levels: [u8], cues: Vec<Cue>, heard: Vec<Cue>) -> Alignment {
             segments.push(Segment { from: start.to_i64(), offset: settle(sig, run, off / 10) * 10 })
         }
         first = i
+    }
+    // A recognizer's clock slips: a few seconds off for a run of lines looks
+    // the same in the words as a scene that was cut. The sound has to prefer
+    // each part's own shift over its neighbour's.
+    for p in 1..segments.len() {
+        let here = segments[p].offset / 10
+        let before = segments[p - 1].offset / 10
+        if std.num.max(here - before, before - here) <= 100 { continue }
+        let from = segments[p - 1].from.to_u64()
+        let middle = segments[p].from.to_u64()
+        let until = if p + 1 < segments.len() { segments[p + 1].from.to_u64() } else { list.len() }
+        if middle - from < 6 || until - middle < 6 { sound = false }
+        if !prefers(sig, list.slice(from, middle), before, here) || !prefers(sig, list.slice(middle, until), here, before) { sound = false }
     }
     // Words must vouch for every stretch of the track, not only for one part:
     // lines nobody was heard saying may belong to another edition.

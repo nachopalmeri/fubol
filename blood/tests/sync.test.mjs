@@ -24,21 +24,23 @@ after(()=>app.server.close());
 const retime=(text,a)=>JSON.parse(app.core('retime',{text,x:a.num,y:a.den,query:JSON.stringify(a.segments)}));
 const worst=(cues,real)=>Math.max(...cues.map((c,i)=>Math.max(Math.abs(c.start-real[i].start),Math.abs(c.end-real[i].end))));
 
+// Spanish was cut for another edition: without a recognizer to confirm the cuts
+// the server only proposes them. English is a plain rescale and is applied.
 test('both languages of a damaged edition come back within 100 ms',async()=>{
-  for(const lang of ['es','en']){
+  for(const [lang,status] of [['es','unconfirmed'],['en','ok']]){
     const track=(await call('/api/subtitles/proxy?id=orbita&lang='+lang)).body;
     const answer=(await call('/api/subtitles/autosync',{id:'orbita',lang})).body;
-    assert.equal(answer.status,'ok');assert.equal(answer.cached,false);
-    const before=worst(JSON.parse(app.core('cues',{text:track})),truth[lang]),after=worst(retime(track,answer),truth[lang]);
+    assert.equal(answer.status,status);assert.equal(answer.cached,false);
+    const before=worst(JSON.parse(app.core('cues',{text:track})),truth[lang]),after=worst(retime(track,answer.proposal??answer),truth[lang]);
     assert.ok(before>5000,'fixture should be badly off, was '+before);
     assert.ok(after<=100,lang+' worst error '+after+' ms');
   }
 });
 test('the audio is decoded once per edition and answers are reused',async()=>{
-  const again=(await call('/api/subtitles/autosync',{id:'orbita',lang:'es'})).body;
+  const again=(await call('/api/subtitles/autosync',{id:'orbita',lang:'en'})).body;
   assert.equal(again.cached,true);
   // Episode 2 of the series plays the same video, so it shares the edition.
-  const shared=(await call('/api/subtitles/autosync',{id:'horizonte',episode:2,lang:'es'})).body;
+  const shared=(await call('/api/subtitles/autosync',{id:'horizonte',episode:2,lang:'en'})).body;
   assert.equal(shared.cached,true);
   assert.equal(app.stats.decode,1);
 });

@@ -84,7 +84,7 @@ const pct=(list,q)=>[...list].sort((a,b)=>a-b)[Math.min(list.length-1,Math.floor
 const starts=(cues,truth)=>cues.flatMap((c,i)=>truth[i]?[Math.round(Math.abs(c.start-truth[i].start))]:[]);
 const retimed=(text,answer)=>JSON.parse(core('retime',{text,x:answer.num,y:answer.den,query:JSON.stringify(answer.segments)}));
 
-const rows=[],rivalRows=[];
+const rows=[],rivalRows=[],dumped=[];
 function verdict(row,p95){
   // A wrong track that moves, or a right one left visibly off, is the failure that matters.
   row.startP95=p95;
@@ -108,10 +108,13 @@ function ffsubsync(meta,pcm,track,truth){
 async function measure(meta,name,pcm,loud,track,truth){
   const text=vtt(track),began=performance.now();
   const sync=async(t,heard)=>heard?align.anchor(loud,t,heard):align.sync(loud,t);
-  const answer=await decide({track:text,lang:meta.lang,sync,listen:lang=>listen(name,pcm,lang)});
+  const answer=await decide({track:text,lang:meta.lang,sync,listen:lang=>listen(name,pcm,lang),starts:(t,a)=>retimed(t,a).map(c=>c.start)});
   const row={...meta,applied:answer.status==='ok',status:answer.status,by:answer.by??'audio',ms:Math.round(performance.now()-began),
     quality:answer.quality,matched:answer.matched,onbeat:answer.onbeat,segments:answer.segments?.length};
+  // What a viewer who accepts the proposal would get: never applied by itself.
+  if(answer.proposal)row.proposalP95=pct(starts(retimed(text,answer.proposal),truth),.95);
   rows.push(verdict(row,row.applied?pct(starts(retimed(text,answer),truth),.95):undefined));
+  if(process.env.DUMP&&row.applied)dumped.push({...meta,name,by:row.by,p95:row.startP95,track:text,num:answer.num,den:answer.den,segments:answer.segments});
   ffsubsync(meta,pcm,track,truth);
   return row;
 }
@@ -145,7 +148,9 @@ for(const [i,source] of all.entries()){
 function summary(list){
   const right=list.filter(r=>!r.wrong),wrong=list.filter(r=>r.wrong),good=right.filter(r=>r.applied);
   const errors=good.map(r=>r.startP95).filter(Number.isFinite);
+  const proposed=right.filter(r=>r.status==='unconfirmed');
   return{right:right.length,applied:good.length,refused:right.length-good.length,
+    proposed:proposed.length,proposedOver500:proposed.filter(r=>!(r.proposalP95<=500)).length,
     over500:good.filter(r=>r.falseAccept).length,over2s:good.filter(r=>r.severe).length,
     medianP95:pct(errors,.5)??'-',worstP95:pct(errors,1)??'-',
     wrong:wrong.length,wrongApplied:wrong.filter(r=>r.applied).length};
@@ -162,10 +167,14 @@ for(const [who,list] of [['blood',rows],['web',rivalRows]]){
     total:summary(tracked),
     byLanguage:grouped(tracked,r=>'audio '+r.audio+' · subs '+r.lang),
     byFamily:grouped(list,r=>r.family),
+    byKind:grouped(list,r=>r.family+' · '+r.kind),
+    // web/ can only apply a constant shift: the cases where that is enough.
+    constantShift:summary(tracked.filter(r=>r.family==='noise'||r.family==='timing'&&['none','late','early','far'].includes(r.kind))),
     rows:list,
   };
-  console.log('\n=== '+who);console.table(report[who].byLanguage);console.table(report[who].byFamily);console.log(report[who].total);
+  console.log('\n=== '+who);console.table(report[who].byLanguage);console.table(report[who].byFamily);console.log('constant shift only',report[who].constantShift);console.log(report[who].total);
 }
 rmSync(scratch,{recursive:true,force:true});
+if(process.env.DUMP){writeFileSync(process.env.DUMP,JSON.stringify(dumped));process.exit(0)}
 mkdirSync(join(root,'evidence'),{recursive:true});
 writeFileSync(join(root,'evidence','eval2-'+split+(label?'-'+label:'')+'.json'),JSON.stringify(report,null,1)+'\n');
