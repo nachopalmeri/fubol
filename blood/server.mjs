@@ -348,7 +348,7 @@ export async function start({port=3001,memory=false,admin=false,hls,delay=15,fai
         const key='align:'+edition(name)+':'+digest(track);
         const stored=prefs()[key];
         if(stored)return json({...stored,cached:true});
-        let answer=await jobs.sync(await loudnessOf(name),track);
+        let answer=await cached('verdict:'+key,3600000,async()=>jobs.sync(await loudnessOf(name),track));
         // The audio alone was not sure: compare with what a recognizer hears.
         if(answer.status==='low-confidence'&&ears&&['es','en'].includes(data.lang)){
           const found=ears.heard(video(name),edition(name),data.lang);

@@ -37,6 +37,12 @@ cd "$work"
 "$FB/sdk/blood" pkg lock
 "$FB/sdk/blood" build fubol.listen.main --opt 3 -o "$FB/fubol-listen"
 model="$FB/models/ggml-tiny.bin"
-[ -s "$model" ] || curl -fsSL -o "$model" https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin
-echo "be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21  $model" | sha256sum -c -
+# The file only gets its name once its hash is right.
+sum=be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21
+if [ ! -s "$model" ]; then
+  curl -fsSL -o "$model.part" https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin
+  echo "$sum  $model.part" | sha256sum -c -
+  mv "$model.part" "$model"
+fi
+echo "$sum  $model" | sha256sum -c -
 echo "ready: $FB/fubol-listen"

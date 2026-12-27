@@ -13,7 +13,7 @@ const runtime=join(import.meta.dirname,'../.runtime');
 const truth=JSON.parse(readFileSync(join(runtime,'film.truth.json')));
 const transcripts=mkdtempSync(join(tmpdir(),'fubol-heard-'));
 // Every line gets its own words, as real dialogue mostly does.
-const spoken=truth.es.map((c,i)=>({...c,text:'linea '+i+' dice palabra'+(i*7)+' y cosa'+(i*13)}));
+const spoken=truth.es.map((c,i)=>({...c,text:'que la linea '+i+' dice de palabra'+(i*7)+' y cosa'+(i*13)}));
 const srt=vtt(spoken).replace('WEBVTT\n\n','').replaceAll(/(\d\d)\.(\d{3})/g,'$1,$2');
 let app,cookie,calls=0;
 const call=async(path,body)=>{
@@ -57,6 +57,10 @@ test('words that were never said do not move anything',async()=>{
 test('a track whose second half belongs elsewhere is refused',async()=>{
   const half=smeared((c,i)=>i<45?c.text:'ajeno '+i+' texto distinto '+(i*31));
   assert.equal((await until('/api/subtitles/autosync',{id:'orbita',lang:'es',text:half})).status,'low-confidence');
+});
+test('a scene that the video does not have is refused',async()=>{
+  const extra=smeared((c,i)=>i>=40&&i<55?'escena nueva '+i+' que nadie dice '+(i*17):c.text);
+  assert.equal((await until('/api/subtitles/autosync',{id:'orbita',lang:'es',text:extra})).status,'low-confidence');
 });
 test('subtitles can be written by listening',async()=>{
   assert.equal((await until('/api/subtitles/make',{id:'orbita',lang:'en'})).status,'ok');

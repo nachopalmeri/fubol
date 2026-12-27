@@ -182,7 +182,9 @@ export async function mount(core,prefs,api,msg){
       if(file.size>196608)throw Error();
       // Old files are often not UTF-8.
       const bytes=await file.arrayBuffer();let text;
-      try{text=new TextDecoder('utf-8',{fatal:true}).decode(bytes)}catch{text=new TextDecoder('windows-1252').decode(bytes)}
+      const [a,b]=new Uint8Array(bytes),wide=a===255&&b===254?'utf-16le':a===254&&b===255?'utf-16be':'';
+      try{text=new TextDecoder(wide||'utf-8',{fatal:true}).decode(bytes)}catch{text=new TextDecoder('windows-1252').decode(bytes)}
+      if(new TextEncoder().encode(text).length>196608)throw Error();
       const parsed=parse(text);if(!parsed.length)throw Error();
       custom=parsed;raw.custom=text;delete aligned.custom;generation++;language='es';renderTrack();
       $('#sync').textContent=own?'Usando tu archivo. Nada sale de este dispositivo.':'Usando tu archivo. Si lo sincronizás, el texto se envía a tu servidor local.';
@@ -295,7 +297,7 @@ export async function mount(core,prefs,api,msg){
     else if([' ','Enter','k'].includes(e.key))$('#play').click();
     else if(['ArrowLeft','ArrowRight'].includes(e.key))seek(v.currentTime+(e.key==='ArrowLeft'?-1:1)*(e.shiftKey?60:10));
     else if(['ArrowUp','ArrowDown'].includes(e.key))v.volume=Math.min(1,Math.max(0,v.volume+(e.key==='ArrowUp'?.1:-.1)));
-    else if(/^[0-9]$/.test(e.key)&&Number.isFinite(v.duration))seek(v.duration*Number(e.key)/10);
+    else if(!live&&/^[0-9]$/.test(e.key)&&Number.isFinite(v.duration))seek(v.duration*Number(e.key)/10);
     else if(e.key==='c'){
       const last=localStorage.getItem('fubol-shown')||'es';
       if(language!=='off')localStorage.setItem('fubol-shown',language);
@@ -317,6 +319,9 @@ export async function mount(core,prefs,api,msg){
     state('El próximo capítulo empieza en 8 segundos. X para quedarte.');
     upNext=setTimeout(()=>location.assign(nextEpisode.href),8000);
   };
+  // Going back into the episode means staying.
+  const stay=()=>{clearTimeout(upNext);upNext=0};
+  v.addEventListener('seeking',stay);v.addEventListener('play',stay);
   const size=$('#size');
   const resize=()=>{$('#captions').dataset.size=size.value;localStorage.setItem('fubol-size',size.value)};
   size.value=localStorage.getItem('fubol-size')||'normal';resize();size.onchange=resize;

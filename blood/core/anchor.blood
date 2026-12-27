@@ -15,12 +15,13 @@ priv struct Tie {
 const NEAR: i64 = 1500
 const MIN_TIES: i64 = 12
 const MIN_AGREE: i64 = 50
+const SILENT: u64 = 12
 
 @export("fubol_anchor")
 pub fn anchor(levels: [u8], track: [u8], heard: [u8], mut output: [u8]) -> i32 {
     let text = std.text.from_utf8_slice(track) ?? ""
     let other = std.text.from_utf8_slice(heard) ?? ""
-    let result = std.json.encode(tie(levels, read_cues(text), read_cues(other)))
+    let result = std.json.encode(tie(levels, read_cues(text), read_up_to(other, 1048576, 20000)))
     if result.len() > output.len() { return -1 }
     for i in 0..result.len() {
         output[i] = result.byte(i)
@@ -175,6 +176,10 @@ priv fn tie(levels: [u8], cues: Vec<Cue>, heard: Vec<Cue>) -> Alignment {
         .Some(found) => found,
         .None => return Alignment { status: "no-speech" },
     }
+    // Parts are cut by position, so the lines have to be in time order.
+    for i in 1..cues.len() {
+        if cues[i].start < cues[i - 1].start { return Alignment { status: "low-confidence" } }
+    }
     let found = ties(once(cues), once(heard))
     if found.len().to_i64() < MIN_TIES || found.len() > 4000 { return Alignment { status: "low-confidence", quality: found.len().to_i64() } }
     let nums: Vec<i64> = [1, 25000, 23976, 25000, 24000, 24000, 23976]
@@ -257,6 +262,21 @@ priv fn tie(levels: [u8], cues: Vec<Cue>, heard: Vec<Cue>) -> Alignment {
             if found[k].track >= from && found[k].track < until && close(found[k].heard - found[k].track * num / den, chosen[k]) { vouched += 1 }
         }
         if vouched < 2 { sound = false }
+    }
+    // A dozen lines in a row that nobody was heard saying may be a scene this
+    // video does not have.
+    let silent: u64 = 0
+    let tie_at: u64 = 0
+    for i in 0..cues.len() {
+        let next = if i + 1 < cues.len() { cues[i + 1].start } else { std.i64.MAX }
+        let heard_here = false
+        while tie_at < found.len() && found[tie_at].track < next {
+            if found[tie_at].track >= cues[i].start && close(found[tie_at].heard - found[tie_at].track * num / den, chosen[tie_at]) { heard_here = true }
+            tie_at += 1
+        }
+        // Three words may start in one line and end two lines later.
+        silent = if heard_here { 0 } else { silent + 1 }
+        if silent >= SILENT { sound = false }
     }
     let status = if sound && !segments.is_empty() && segments.len() <= 6 { "ok" } else { "low-confidence" }
     Alignment { status: status, num: num, den: den, segments: move segments, quality: agreed, matched: share }

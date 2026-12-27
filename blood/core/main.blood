@@ -77,8 +77,12 @@ priv struct Cue {
 }
 
 priv fn read_cues(data: str) -> Vec<Cue> {
+    read_up_to(data, 196608, 3000)
+}
+
+priv fn read_up_to(data: str, bytes: u64, most: u64) -> Vec<Cue> {
     let cues: Vec<Cue> = []
-    if data.len() > 196608 { return cues }
+    if data.len() > bytes { return cues }
     if data.contains("[Events]") && data.contains("\nDialogue:") { return ass_cues(data) }
     let blocks = data.replace("\r", "").split("\n\n")
     for block in blocks {
@@ -94,7 +98,7 @@ priv fn read_cues(data: str) -> Vec<Cue> {
         let words = std.text.join(lines.slice(idx + 1, lines.len()), "\n")
         if words.len() > 1000 || words.is_empty() { continue }
         cues.push(Cue { start: a, end: b, text: move words })
-        if cues.len() >= 3000 { break }
+        if cues.len() >= most { break }
     }
     cues
 }

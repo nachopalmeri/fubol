@@ -175,7 +175,7 @@ function transcribe(name,pcm,language){
   if(existsSync(out))return readFileSync(out,'utf8');
   const wav=out+'.wav';wavFile(wav,pcm);
   const home=process.env.FUBOL_SDK||'/home/'+(process.env.FUBOL_WSL_USER||process.env.USERNAME.toLowerCase())+'/fubol-blood25';
-  const once=()=>spawnSync('wsl.exe',['-d','Ubuntu','--',home+'/fubol-listen',home+'/models/ggml-tiny.bin',posix(wav),'--language',language],{maxBuffer:1<<26,windowsHide:true,env:{...process.env,MSYS_NO_PATHCONV:'1'}});
+  const once=()=>spawnSync('wsl.exe',['-d','Ubuntu','--exec',home+'/fubol-listen',home+'/models/ggml-tiny.bin',posix(wav),'--language',language],{maxBuffer:1<<26,windowsHide:true,env:{...process.env,MSYS_NO_PATHCONV:'1'}});
   let run=once();
   if(run.status!==0){console.log('retrying',name,run.status,String(run.stderr).slice(-300));run=once()}
   if(run.status===0)rmSync(wav);
