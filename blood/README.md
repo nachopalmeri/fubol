@@ -47,6 +47,8 @@ node --test tests/                                      # server contract
 PLAYWRIGHT_MODULE=<dir> node tests/browser.mjs          # Chrome, port 3001
 node tools/bench-sync.mjs                               # writes evidence/sync.json
 FFSUBSYNC=<exe> node tools/compare-ffsubsync.mjs        # writes evidence/ffsubsync.json
+bash tools/corpus-fetch.sh <dir>                         # ~650 MB of licensed speech
+node tools/eval-corpus.mjs <dir>                         # writes evidence/corpus.json
 ```
 
 Worst start-time error at p95, 90 lines over 6.5 minutes, four audio and language
@@ -59,24 +61,78 @@ pairs (see `evidence/`):
 | one or two scene cuts | 21 s | 30 ms | 12 to 37 s |
 | another film's track | refused | refused, 0 of 40 random tracks accepted | applied anyway |
 
+This table is synthetic voices. Read "Real speech" below before quoting it.
+
+## Where subtitles come from
+
+In this order, and selectable in the player: tracks inside the video (text
+codecs only), a provider on this machine (`FUBOL_SUBS_PROVIDER`, Stremio
+subtitle resource, asked by OpenSubtitles hash; its candidates must pass the
+audio check), then `<video>.es.vtt` / `.en.vtt` files. A local file and the
+manual buttons are always available. Manual shifts are stored per title,
+language and source. No real provider is connected: no keys, loopback only.
+
+`FUBOL_LIBRARY=<folder>` adds your own `.mp4` files to the catalog. `[` and `]`
+move subtitles by 100 ms, and typing on a list page searches.
+
+## Real speech (`tools/eval-corpus.mjs`, `evidence/corpus.json`)
+
+AMI Meeting Corpus and FLEURS, both CC BY 4.0, no music, downloaded by
+`tools/corpus-fetch.sh` and not committed. Thresholds are the ones chosen on the
+synthetic fixtures: none was changed after seeing these recordings. Only the AMI
+meeting ES2002a counts as development data; the rest is test.
+
+| Test set | Right tracks accepted | Worst start p95 when accepted | Wrong tracks accepted |
+|---|---|---|---|
+| FLEURS read sentences, ES and EN, clean | 43 of 64 | 50 ms | 0 of 12 |
+| FLEURS with white noise or babble | 9 of 32 | 30 ms | — |
+| AMI meetings, headset mix, noise and far mic | **0 of 60** | — | 0 of 12 |
+
+**On real meetings the automatic sync does not work.** It refuses every track,
+including ones that were already right. On the development meeting the shift it
+found matched the damage, but too few lines start on a clear speech onset (33%,
+60% required) and other shifts score nearly as well. Right and wrong tracks
+overlap on those two measures there, so lowering the thresholds would let wrong
+tracks through. Fixing it needs a better speech detector, not other numbers.
+FLEURS rejections are mostly the passages with overlapped sentences and the
+two-cut case.
+
+Same subset through ffsubsync 0.5.1: 14 of 21 right tracks within 500 ms, 7
+moved wrongly, and 7 of 7 wrong tracks applied. On the AMI cases it got 6 of 9
+right, where Blood accepts none.
+
+FLEURS timelines are assembled by the script and their speech limits come from
+measured energy, which favours the aligner. AMI limits come from human word
+times. No film, series or dubbed audio has been tried.
+
+## Current app against this one (`tools/compare-web.mjs`)
+
+Median of 9 cold loads in Chrome, same PC, both offline, same three titles (the
+original reads them from a mock add-on). The pages are not identical and the
+original does more, so this is not a like-for-like speed claim.
+
+| Home page | `web/` | Blood |
+|---|---|---|
+| Title visible | 178 ms | 115 ms |
+| First paint / load | 128 / 138 ms | 52 / 34 ms |
+| Requests / transferred | 28 / 200 KB | 7 / 118 KB |
+| Script time / JS heap | 30 ms / 4.3 MB | 1.5 ms / 1.5 MB (WebAssembly memory not counted) |
+| Server memory, idle / after | 116 / 171 MB | 65 / 67 MB |
+
 ## Limits
 
-- The audio is synthetic voices over quiet, noise or chords. Real films with
-  music, overlapping voices and effects are **not measured**.
-- The thresholds were chosen on these fixtures. Real speech could be refused
-  more often than here, or need different values.
 - A few stray lines already wrong inside a good file stay as they are.
-- Loud noise (0 dB) is refused. ffsubsync still gets within 2.6 s there.
-- Embedded subtitle tracks and provider matching by file hash are not built.
-- A local file up to 300 MB is decoded in the page; its result is not cached.
+- Loud noise is refused.
+- A local file up to 300 MB is decoded in the page.
+- Picture subtitles (PGS, VobSub) are not read.
 
 ## Parity with `web/`
 
 | Area | Here | Missing |
 |---|---|---|
-| Home, search, films, series, languages, access pages | screens with a fixed four-title catalog | real catalogs, posters, series metadata |
-| Player | HLS and MP4, seek, copy fallback, stall handling, progress | multi-audio, quality choice, TV remote and touch gestures |
-| Subtitles | ES, EN, dual, local file, manual and automatic sync | provider search, tap-to-sync |
+| Catalog | four built-in titles plus your own video folder, search | add-on catalogs, metadata, posters for your videos |
+| Player | HLS and MP4, seek, copy fallback, stall handling, progress, keys | multi-audio, quality choice, speed, TV remote and touch gestures |
+| Subtitles | embedded, local provider, sidecar, local file; ES, EN, dual; manual and automatic sync | a real provider, tap-to-sync, sync on real dialogue (see above) |
 | Live | one synthetic match, agenda, channel matching | real sources, probing, relay, stream proxy |
-| Accounts | in-memory local sessions and family links | real auth, persistent links |
-| Admin | pause source, create and revoke links | addons, sources, debrid, torrent, Letterboxd |
+| Accounts | local sessions, family links kept in SQLite | real auth |
+| Admin | pause source, create and revoke links | add-ons, sources, debrid, torrent, Letterboxd |

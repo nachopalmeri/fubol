@@ -3,6 +3,7 @@ import {randomBytes,createHash} from 'node:crypto';
 import {spawn} from 'node:child_process';
 import {Worker} from 'node:worker_threads';
 import {DatabaseSync} from 'node:sqlite';
+import {brotliCompressSync,constants} from 'node:zlib';
 import {readFileSync,existsSync,createReadStream,statSync,mkdirSync,readdirSync} from 'node:fs';
 import {join,resolve} from 'node:path';
 import {connect} from './public/bridge.mjs';
@@ -87,6 +88,18 @@ export function shared(clock=Date.now){
   }
 }
 const mime={mjs:'text/javascript',js:'text/javascript',html:'text/html',css:'text/css',wasm:'application/wasm',jpg:'image/jpeg',mp4:'video/mp4',vtt:'text/vtt',ts:'video/mp2t',m3u8:'application/vnd.apple.mpegurl',webmanifest:'application/manifest+json',svg:'image/svg+xml'};
+// The app's own files are text or WebAssembly: they travel compressed.
+const packed=new Map();
+function compressed(req,res,path){
+  if(!/\bbr\b/.test(req.headers['accept-encoding']||''))return file(req,res,path);
+  const {mtimeMs}=statSync(path),key=path+':'+mtimeMs;
+  if(!packed.has(key))packed.set(key,brotliCompressSync(readFileSync(path),{params:{[constants.BROTLI_PARAM_QUALITY]:9}}));
+  const body=packed.get(key);
+  res.setHeader('Content-Type',mime[path.split('.').pop()]);
+  res.setHeader('Content-Encoding','br');res.setHeader('Vary','Accept-Encoding');
+  res.setHeader('Content-Length',body.length);res.setHeader('Cache-Control','private, no-cache');
+  res.end(req.method==='HEAD'?undefined:body);
+}
 function file(req,res,path){
   if(!existsSync(path))reject(404);
   const total=statSync(path).size, ext=path.split('.').pop();
@@ -172,7 +185,7 @@ export async function start({port=3001,memory=false,admin=false,hls,delay=15,fai
       const u=new URL(req.url,'http://'+host), p=u.pathname, q=u.searchParams;
       if(u.host!==host)reject(403);
       if(p==='/api/health'&&get)return json({ok:true,local:true});
-      if(get&&/^\/(app\.mjs|bridge\.mjs|sync\.mjs|player\.mjs|style\.css|fubol\.wasm|manifest\.webmanifest|icon\.svg)$/.test(p)&&!p.slice(1).includes('/'))return file(req,res,join(pub,p.slice(1)));
+      if(get&&/^\/(app\.mjs|bridge\.mjs|sync\.mjs|player\.mjs|style\.css|fubol\.wasm|manifest\.webmanifest|icon\.svg)$/.test(p)&&!p.slice(1).includes('/'))return compressed(req,res,join(pub,p.slice(1)));
       if(get&&p==='/hls.js'&&hls)return file(req,res,hls);
       if(get&&/^\/art\/(match|film|sea)\.jpg$/.test(p))return file(req,res,join(runtime,p.slice(5)));
       const sid=/(?:^|; *)fb_local=([\w-]+)/.exec(req.headers.cookie||'')?.[1];

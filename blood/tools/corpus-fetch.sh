@@ -21,6 +21,6 @@ for l in en_us es_419; do
   get "$hf/$l/audio/dev.tar.gz" "$dir/fleurs/$l/dev.tar.gz"
   [ -d "$dir/fleurs/$l/dev" ] || tar -xzf "$dir/fleurs/$l/dev.tar.gz" -C "$dir/fleurs/$l"
 done
-[ -d "$dir/ami/words" ] || { rm -rf "$dir/ami/unzip"; mkdir "$dir/ami/unzip"; unzip -qo "$dir/ami/annotations.zip" 'words/*' -d "$dir/ami/unzip"; mv "$dir/ami/unzip/words" "$dir/ami/words"; }
+[ -d "$dir/ami/words" ] || python -I -c 'import sys,zipfile; z=zipfile.ZipFile(sys.argv[1]); z.extractall(sys.argv[2], [n for n in z.namelist() if n.startswith("words/")])' "$dir/ami/annotations.zip" "$dir/ami"
 (cd "$dir" && sha256sum ami/*.wav ami/annotations.zip fleurs/*/dev.tar.gz fleurs/*/dev.tsv > notes/SHA256SUMS)
 echo "corpus ready in $dir"

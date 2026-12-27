@@ -1,0 +1,57 @@
+{
+ "runs": 9,
+ "original": {
+  "startMs": 930,
+  "idle": 116,
+  "home": {
+   "shownMs": 177.7,
+   "fcp": 128,
+   "load": 138.2,
+   "requests": 28,
+   "kb": 200.2,
+   "scriptMs": 29.5,
+   "taskMs": 163.8,
+   "heapMb": 4.3,
+   "serverCpuMsPerLoad": 17
+  },
+  "search": {
+   "shownMs": 182.7,
+   "fcp": 96,
+   "load": 117.4,
+   "requests": 28,
+   "kb": 198.3,
+   "scriptMs": 28,
+   "taskMs": 162.7,
+   "heapMb": 4.2,
+   "serverCpuMsPerLoad": 21
+  },
+  "afterMb": 171
+ },
+ "blood": {
+  "startMs": 116,
+  "idle": 65,
+  "home": {
+   "shownMs": 115.1,
+   "fcp": 52,
+   "load": 33.9,
+   "requests": 7,
+   "kb": 117.8,
+   "scriptMs": 1.5,
+   "taskMs": 93.5,
+   "heapMb": 1.5,
+   "serverCpuMsPerLoad": 0
+  },
+  "search": {
+   "shownMs": 100.7,
+   "fcp": 52,
+   "load": 39.9,
+   "requests": 7,
+   "kb": 117.8,
+   "scriptMs": 1.7,
+   "taskMs": 75.9,
+   "heapMb": 1.5,
+   "serverCpuMsPerLoad": 2
+  },
+  "afterMb": 67
+ }
+}
