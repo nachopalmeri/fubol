@@ -84,7 +84,55 @@ language and source. No real provider is connected: no keys, loopback only.
 move subtitles by 100 ms, and typing on a list page searches. In the player:
 arrows seek and set volume, 0-9 jump, Ctrl+Z undoes a far jump, `c`, `p`, `n`.
 
+## When a correction is applied
+
+`decide.mjs`, used by the server and by the evaluation. A constant shift or a
+frame-rate fix that passes the audio gates is applied. A correction that says the
+video has a scene more or less is applied only if the words heard agree within
+1 s on every line; otherwise the track stays as it was, the player says why, and
+"Probar la corrección" lets the viewer try it. Restablecer forgets it. Manual
+shift and local files are always available.
+
+## Written tracks, development and holdout (`tools/eval2.mjs`)
+
+The recordings and the split were committed before any run
+(`corpus/manifest.json`): AMI meetings and FLEURS test sentences, CC BY 4.0, no
+music, none of them used before. The subtitles (`corpus/tracks/`) are
+paraphrased and translated by a language model that never saw the aligner; they
+are not human subtitles. Rules were tuned on development only, reviewed,
+committed, and then holdout was run once.
+
+| Holdout, right tracks: applied by itself | Blood | ffsubsync, `web/`'s gate |
+|---|---|---|
+| English audio, English subtitles | 10 of 36 | 35 of 36 (18 over 500 ms) |
+| English audio, Spanish subtitles | 10 of 36 | 35 of 36 (18 over 500 ms) |
+| Spanish audio, English subtitles | 6 of 9 | 9 of 9 (4 over 500 ms) |
+| Spanish audio, Spanish subtitles | 6 of 9 | 9 of 9 (4 over 500 ms) |
+| Over 500 ms, all four | 0 | 44, all over 2 s |
+| p95 start error of what was applied, median / worst | 10 / 40 ms | 6.1 s / 40 s |
+| Wrong tracks applied | 0 of 30 | 26 of 30 |
+| Only the cases a constant shift can fix (50) | 26 applied, 0 bad | 48 applied, 4 bad |
+
+- **Coverage is low.** Blood refuses 58 of 90: AMI meetings 10 of 54 applied,
+  FLEURS 22 of 36. No scene removed or cut was applied by itself (2 were
+  proposed, both right).
+- **The words added nothing to these tracks:** every accept came from audio. With
+  paraphrase there are too few shared three-word runs.
+- **Severe error, outside the table.** A control with the spoken words verbatim
+  (10 cases, holdout): 7 applied, 1 of them 15.5 s off on part of a two-cut track
+  and 1 1.7 s off, both placed by words. Real word-for-word subtitles are common,
+  so this is open. It was not fixed: that would tune on holdout.
+- ffsubsync runs as `subsync/app.py` calls it, on the same first 240 s, with
+  `web/`'s confidence function and `audioIsUsable`. `web/` also compares tracks
+  from several providers; that part is not measured.
+- Development results: `evidence/eval2-dev-baseline.json` (before the cut rules)
+  and `eval2-dev-rules.json`. Holdout: `evidence/eval2-holdout.json`. To repeat:
+  `bash tools/corpus2-fetch.sh <dir>`, then
+  `FFSUBSYNC=<binary> node tools/eval2.mjs <dir> holdout`.
+
 ## Real speech (`tools/eval-corpus.mjs`)
+
+These tables were measured at commit be23aa7, before the cut rules.
 
 AMI Meeting Corpus and FLEURS, both CC BY 4.0, no music, downloaded by
 `tools/corpus-fetch.sh` and not committed. Test set only (the AMI meeting
@@ -151,11 +199,14 @@ original does more, so this is not a like-for-like speed claim.
 
 | Home page | `web/` | Blood |
 |---|---|---|
-| Title visible | 178 ms | 115 ms |
-| First paint / load | 128 / 138 ms | 52 / 34 ms |
-| Requests / transferred | 28 / 200 KB | 7 / 118 KB |
-| Script time / JS heap | 30 ms / 4.3 MB | 1.5 ms / 1.5 MB (WebAssembly memory not counted) |
-| Server memory, idle / after | 116 / 171 MB | 65 / 67 MB |
+| Title visible | 297 ms | 168 ms |
+| First paint / load | 176 / 206 ms | 60 / 51 ms |
+| Requests / transferred | 28 / 200 KB | 7 / 131 KB |
+| Script time / JS heap | 36 ms / 4.5 MB | 1.8 ms / 1.6 MB (WebAssembly memory not counted) |
+| Server memory, idle / after | 122 / 180 MB | 73 / 75 MB |
+
+Timings move with the machine's load: an earlier run gave 178 and 115 ms for
+"title visible".
 
 ## Limits
 

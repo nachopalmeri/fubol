@@ -1,57 +1,57 @@
 {
  "runs": 9,
  "original": {
-  "startMs": 930,
-  "idle": 116,
+  "startMs": 2260,
+  "idle": 122,
   "home": {
-   "shownMs": 177.7,
-   "fcp": 128,
-   "load": 138.2,
+   "shownMs": 297.1,
+   "fcp": 176,
+   "load": 206,
    "requests": 28,
    "kb": 200.2,
-   "scriptMs": 29.5,
-   "taskMs": 163.8,
-   "heapMb": 4.3,
-   "serverCpuMsPerLoad": 17
+   "scriptMs": 36.3,
+   "taskMs": 217.4,
+   "heapMb": 4.5,
+   "serverCpuMsPerLoad": 115
   },
   "search": {
-   "shownMs": 182.7,
-   "fcp": 96,
-   "load": 117.4,
+   "shownMs": 251.4,
+   "fcp": 140,
+   "load": 160.3,
    "requests": 28,
    "kb": 198.3,
-   "scriptMs": 28,
-   "taskMs": 162.7,
-   "heapMb": 4.2,
-   "serverCpuMsPerLoad": 21
+   "scriptMs": 38.2,
+   "taskMs": 216.1,
+   "heapMb": 4.5,
+   "serverCpuMsPerLoad": 80
   },
-  "afterMb": 171
+  "afterMb": 180
  },
  "blood": {
-  "startMs": 116,
-  "idle": 65,
+  "startMs": 117,
+  "idle": 73,
   "home": {
-   "shownMs": 115.1,
-   "fcp": 52,
-   "load": 33.9,
+   "shownMs": 168.3,
+   "fcp": 60,
+   "load": 50.8,
    "requests": 7,
-   "kb": 117.8,
-   "scriptMs": 1.5,
-   "taskMs": 93.5,
-   "heapMb": 1.5,
-   "serverCpuMsPerLoad": 0
+   "kb": 131.3,
+   "scriptMs": 1.8,
+   "taskMs": 117.6,
+   "heapMb": 1.6,
+   "serverCpuMsPerLoad": 3
   },
   "search": {
-   "shownMs": 100.7,
-   "fcp": 52,
-   "load": 39.9,
+   "shownMs": 177,
+   "fcp": 76,
+   "load": 82.5,
    "requests": 7,
-   "kb": 117.8,
-   "scriptMs": 1.7,
-   "taskMs": 75.9,
-   "heapMb": 1.5,
-   "serverCpuMsPerLoad": 2
+   "kb": 131.3,
+   "scriptMs": 1.8,
+   "taskMs": 86.7,
+   "heapMb": 1.6,
+   "serverCpuMsPerLoad": 3
   },
-  "afterMb": 67
+  "afterMb": 75
  }
 }
