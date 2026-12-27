@@ -3,9 +3,9 @@
  *
  * It used to live in SQLite so a container restart kept the warmed catalog. A
  * serverless function has no shared disk, and the database write was one of the
- * hottest paths in the app, so it is memory only now: a cold instance warms
- * itself from `instrumentation.ts`, and the stale windows already in the
- * callers absorb the rest. Values are JSON-cloned so a caller cannot mutate
+ * hottest paths in the app, so it is memory only now. Home servers warm the
+ * catalogs at boot and serverless instances fill them on demand.
+ * Values are cloned so a caller cannot mutate
  * another request's copy.
  */
 interface Entry {

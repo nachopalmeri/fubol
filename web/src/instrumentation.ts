@@ -40,11 +40,11 @@ export async function register(): Promise<void> {
     }
   })();
 
-  // Warm the catalog behind the boot so the first visitor does not pay for it.
-  // Building the home rows validates availability across every VOD provider
-  // and takes about six seconds on an empty cache; afterwards it is served
-  // from SQLite in tens of milliseconds. Failures here are not fatal: the page
-  // computes the same data on demand.
+  // A cold function may only serve live video. Its in-memory catalog cannot
+  // warm any other instance, so let the first VOD request pay for it.
+  if (serverless) return;
+
+  // On a long-running home server, warm both catalogs before visitors arrive.
   void (async () => {
     try {
       const { getHomeRows } = await import("./lib/vod/service");
@@ -56,20 +56,14 @@ export async function register(): Promise<void> {
     }
   })();
 
-  // Same for the live channels on the home server: the slow sports addons
-  // take ~40 s to list cold, and afterwards the list refreshes behind the
-  // scenes (see loadChannels). Not on serverless, where every cold instance
-  // would fire the whole burst at those origins again.
-  if (!serverless) {
-    void (async () => {
-      try {
-        const { getAllChannels } = await import("./lib/live/sources");
-        const started = Date.now();
-        const channels = await getAllChannels();
-        logger.info("live_channels_warm", { channels: channels.length, ms: Date.now() - started });
-      } catch (error) {
-        logger.warn("live_channels_warm_failed", { error });
-      }
-    })();
-  }
+  void (async () => {
+    try {
+      const { getAllChannels } = await import("./lib/live/sources");
+      const started = Date.now();
+      const channels = await getAllChannels();
+      logger.info("live_channels_warm", { channels: channels.length, ms: Date.now() - started });
+    } catch (error) {
+      logger.warn("live_channels_warm_failed", { error });
+    }
+  })();
 }
