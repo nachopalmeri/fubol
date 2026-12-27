@@ -1,0 +1,28 @@
+{
+  "source": "TS3005a",
+  "license": "Derived from AMI Meeting Corpus, CC BY 4.0; paraphrased and translated by a language model",
+  "lines": [
+    [0, 0, "Morning.", "Buen día."],
+    [1, 1, "Busy day already.", "Día movido."],
+    [3, 3, "Morning, everyone.", "Buenos días a todos."],
+    [6, 7, "Welcome to our kickoff session. I put together a quick slide deck.", "Bienvenidos a la primera reunión. Armé una breve presentación."],
+    [8, 9, "I'll introduce myself shortly along with you—I'm managing this project.", "Enseguida nos presentamos todos; yo voy a dirigir este proyecto."],
+    [10, 11, "Let me walk you through the project and today's agenda.", "Les voy a explicar de qué trata el proyecto y la agenda de hoy."],
+    [12, 13, "After opening, we'll get acquainted and practice with these two tools.", "Tras la apertura, nos conocemos y probamos estas dos herramientas."],
+    [14, 15, "Then we review the plan and brainstorm, since we need to build a product.", "Luego vemos el plan y debatimos, porque hay que crear un producto."],
+    [16, 16, "After that, we wrap up.", "Y después cerramos la sesión."],
+    [17, 18, "First, a quick room tour: notice the small black squares on the desk.", "Primero conozcan la sala: verán unos recuadros negros en la mesa."],
+    [19, 20, "Place your laptop inside that box so the face cameras capture you.", "Pongan la laptop ahí adentro para que las cámaras les tomen la cara."],
+    [21, 22, "Cameras line the room, and this pie-shaped unit is actually a mic array.", "Hay cámaras por toda la sala, y eso que parece una tarta son micrófonos."],
+    [23, 24, "Don't worry—they won't bite. Again, I lead this project.", "Tranquilos, no muerden. Como dije, soy el director del proyecto."],
+    [25, 27, "I'm excited to work together. Share your names and roles—ladies first.", "Espero un gran proyecto. Díganme sus nombres y roles; primero las damas."],
+    [28, 29, "Hi, I believe I'm handling User Interface.", "Hola, creo que mi rol es interfaz de usuario."],
+    [30, 32, "As Industrial Designer, I'm hoping this project ends really well.", "Soy diseñador industrial y espero un gran cierre para este proyecto."],
+    [35, 36, "I'm the Marketing Expert, promoting our company and products to buyers.", "Soy experto en marketing: promociono la empresa y sus productos."],
+    [37, 38, "I'm also looking forward to working smoothly together.", "También espero que trabajemos muy bien juntos."],
+    [39, 40, "Great—we have skills from across the company.", "Genial, tenemos experiencia de distintas áreas de la empresa."],
+    [41, 42, "Our mission is crafting a remote that's fresh, stylish, and intuitive.", "Nuestra misión es diseñar un control original, moderno y práctico."],
+    [43, 44, "I'm confident our team has the skills to pull off that product.", "Confío en que tenemos la capacidad para lograr un producto así."],
+    [45, 45, "Here's the approach we'll follow to get there.", "Este es el método que vamos a seguir para conseguirlo."]
+  ]
+}
