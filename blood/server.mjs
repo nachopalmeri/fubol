@@ -3,7 +3,7 @@ import {randomBytes,createHash} from 'node:crypto';
 import {spawn} from 'node:child_process';
 import {Worker} from 'node:worker_threads';
 import {DatabaseSync} from 'node:sqlite';
-import {readFileSync,existsSync,createReadStream,statSync,mkdirSync} from 'node:fs';
+import {readFileSync,existsSync,createReadStream,statSync,mkdirSync,readdirSync} from 'node:fs';
 import {join,resolve} from 'node:path';
 import {connect} from './public/bridge.mjs';
 import {aligner} from './public/sync.mjs';
@@ -107,17 +107,37 @@ function file(req,res,path){
   const stream=createReadStream(path,{start,end});
   res.on('close',()=>stream.destroy());stream.on('error',()=>res.destroy());stream.pipe(res);
 }
-export async function start({port=3001,memory=false,admin=false,hls,delay=15,fail=()=>false,subtitleProvider=''}={}){
+// Videos the owner chose to share, one folder, plain files only (links are
+// skipped). The id says nothing about where the file is.
+function shelve(folder){
+  if(!folder)return[];
+  return readdirSync(folder,{withFileTypes:true}).filter(e=>e.isFile()&&/\.mp4$/i.test(e.name)).slice(0,500).map(e=>({
+    id:'lib-'+createHash('sha256').update(e.name).digest('hex').slice(0,16),
+    title:e.name.slice(0,-4).replace(/[_.]+/g,' ').trim().slice(0,100),
+    path:join(folder,e.name),
+  }));
+}
+export async function start({port=3001,memory=false,admin=false,hls,delay=15,fail=()=>false,subtitleProvider='',library='',database=''}={}){
   const providerUrl=providerBase(subtitleProvider);
   const wasm=readFileSync(join(pub,'fubol.wasm'));
   const [core,align]=await Promise.all([connect(wasm),aligner(wasm)]);
   const jobs=alignWorker(wasm);
   mkdirSync(runtime,{recursive:true});
-  const db=new DatabaseSync(memory?':memory:':join(runtime,'local.sqlite'));
+  const db=new DatabaseSync(memory?':memory:':database||join(runtime,'local.sqlite'));
+  db.exec('CREATE TABLE IF NOT EXISTS links (code TEXT PRIMARY KEY, scope TEXT)');
+  const own=new Map(shelve(library).map(v=>[v.id,v])),shelved=[...own.values()].map(({id,title})=>({id,title}));
+  const linkScope=db.prepare('SELECT scope FROM links WHERE code=?');
+  const links={
+    get:code=>linkScope.get(String(code??''))?.scope,
+    has:code=>linkScope.get(String(code??''))!==undefined,
+    set:db.prepare('INSERT INTO links VALUES(?,?)'),
+    delete:db.prepare('DELETE FROM links WHERE code=?'),
+    all:db.prepare('SELECT code,scope FROM links ORDER BY rowid'),
+  };
   db.exec('CREATE TABLE IF NOT EXISTS prefs (viewer TEXT, key TEXT, value TEXT, PRIMARY KEY(viewer,key))');
   const list=db.prepare('SELECT key,value FROM prefs WHERE viewer=? ORDER BY rowid DESC');
   const put=db.prepare('INSERT INTO prefs VALUES(?,?,?) ON CONFLICT(viewer,key) DO UPDATE SET value=excluded.value');
-  const sessions=new Map(),links=new Map(),cached=shared(),stats={catalog:0,scoreboard:0,qoe:0,decode:0,provider:0},decoding=limited(2,4);
+  const sessions=new Map(),cached=shared(),stats={catalog:0,scoreboard:0,qoe:0,decode:0,provider:0},decoding=limited(2,4);
   let ready=true,grantAdmin=admin;
   const boot=Date.now();
   const provider=(key,ms,load,variant='')=>cached(key+':'+variant,ms,async()=>{
@@ -125,7 +145,7 @@ export async function start({port=3001,memory=false,admin=false,hls,delay=15,fai
     if(fail(key))reject(503);
     return load();
   });
-  const vod=(limit=12)=>provider('catalog',300000,()=>JSON.parse(core('catalog',{scope:'vod'})).slice(0,limit),limit);
+  const vod=(limit=12)=>provider('catalog',300000,()=>JSON.parse(core('catalog',{scope:'vod',library:shelved})).slice(0,limit),limit);
   const clear=db.prepare('DELETE FROM prefs WHERE viewer=? AND key=?');
   const trim=db.prepare("DELETE FROM prefs WHERE viewer=?1 AND key LIKE 'align:%' AND rowid NOT IN (SELECT rowid FROM prefs WHERE viewer=?1 AND key LIKE 'align:%' ORDER BY rowid DESC LIMIT ?2)");
   const server=http.createServer(async(req,res)=>{
@@ -170,10 +190,10 @@ export async function start({port=3001,memory=false,admin=false,hls,delay=15,fai
       if(p==='/api/auth/demo'&&req.method==='POST'){
         session('sandbox','all','viewer');return json({ok:true});
       }
-      if(!s&&!sid&&get&&req.headers.cookie?.includes('fb_local=')!==true&&core('route',{route:p})==='page'){
+      if(!s&&!sid&&get&&req.headers.cookie?.includes('fb_local=')!==true&&core('route',{route:p,library:shelved})==='page'){
         s=session(grantAdmin?'owner':'sandbox','all',grantAdmin?'admin':'viewer');grantAdmin=false;
       }
-      if(get&&core('route',{route:p})==='page'){
+      if(get&&core('route',{route:p,library:shelved})==='page'){
         if(!s&&p!=='/entrar')return redirect('/entrar');
         return file(req,res,join(pub,'index.html'));
       }
@@ -181,20 +201,20 @@ export async function start({port=3001,memory=false,admin=false,hls,delay=15,fai
       const {role,scope,viewer}=s??{role:'guest',scope:'none',viewer:''};
       const allow=kind=>{if(core('allow',{scope,text:kind})!=='yes')reject(403)};
       const prefs=()=>Object.fromEntries(list.all(viewer).map(({key,value})=>[key,JSON.parse(value)]));
-      const catalog=(kind='',id='',query='')=>JSON.parse(core('catalog',{id,text:kind,query,scope,ready}));
+      const catalog=(kind='',id='',query='')=>JSON.parse(core('catalog',{id,text:kind,query,scope,ready,library:shelved}));
       const item=id=>{if(typeof id!=='string'||!id)reject(400);const hit=catalog('',id)[0];if(!hit)reject(404);return hit};
       // Stored alignments are only read by the server; pages do not carry them.
-      if(get&&p==='/api/view')return json({role,scope,ready,prefs:Object.fromEntries(Object.entries(prefs()).filter(([k])=>!k.startsWith('align:')))});
+      if(get&&p==='/api/view')return json({role,scope,ready,library:catalog('movie').filter(i=>own.has(i.id)).map(({id,title})=>({id,title})),prefs:Object.fromEntries(Object.entries(prefs()).filter(([k])=>!k.startsWith('align:')))});
       if(p.startsWith('/api/admin/')){
         if(role!=='admin')reject(403);
         if(p==='/api/admin/health'&&get)return json({ok:true,stats,ready});
-        if(p==='/api/admin/links'&&get)return json({links:Array.from(links,([code,scope])=>({code,scope}))});
+        if(p==='/api/admin/links'&&get)return json({links:links.all.all().map(({code,scope})=>({code,scope}))});
         if(p==='/api/admin/links'&&req.method==='POST'){
-          const {scope}=await input(req);if(!['all','vod','live'].includes(scope)||links.size>=50)reject(400);
-          const code=opaque();links.set(code,scope);return json({code,scope},201);
+          const {scope}=await input(req);if(!['all','vod','live'].includes(scope)||links.all.all().length>=50)reject(400);
+          const code=opaque();links.set.run(code,scope);return json({code,scope},201);
         }
         if(p.startsWith('/api/admin/links/')&&req.method==='DELETE'){
-          links.delete(p.split('/').pop());return json({ok:true});
+          links.delete.run(p.split('/').pop());return json({ok:true});
         }
         if(p==='/api/admin/sources/local'&&req.method==='PATCH'){
           const data=await input(req);if(typeof data.enabled!=='boolean')reject(400);
@@ -235,18 +255,20 @@ export async function start({port=3001,memory=false,admin=false,hls,delay=15,fai
         if(!live)await vod();
         const episode=Number(q.get('episode')||1);
         if(show.kind==='series'&&![1,2].includes(episode))reject(400);
-        const sources=JSON.parse(core('sources',{id:show.id,x:show.kind==='series'?episode:1}));
+        const sources=JSON.parse(core('sources',{id:show.id,x:show.kind==='series'?episode:1,library:shelved}));
         return json({sources,sequence:Math.floor((Date.now()-boot)/2000)});
       }
       // The video a title plays; subtitles and alignments belong to it, not to the title.
       const media=(id,episode)=>{
         const show=item(id);allow(show.kind);
         if(show.kind==='series'&&![1,2].includes(episode))reject(400);
-        const list=JSON.parse(core('sources',{id:show.id,x:show.kind==='series'?episode:1}));
+        const list=JSON.parse(core('sources',{id:show.id,x:show.kind==='series'?episode:1,library:shelved}));
         return list.at(-1).url.split('/').pop().replace(/\.\w+$/,'');
       };
       const language=value=>['es','en'].includes(value)?value:reject(400);
-      const video=name=>join(runtime,name==='film'?'orbita.mp4':name+'.mp4');
+      const video=name=>own.get(name)?.path??join(runtime,name==='film'?'orbita.mp4':name+'.mp4');
+      // Subtitle files next to a video: <video>.es.vtt and <video>.en.vtt.
+      const sidecar=(name,lang)=>own.has(name)?own.get(name).path.slice(0,-4)+'.'+lang+'.vtt':join(runtime,name+'.'+lang+'.vtt');
       const digest=value=>createHash('sha256').update(value).digest('base64url').slice(0,22);
       const edition=name=>{const {size,mtimeMs}=statSync(video(name));return digest(name+':'+size+':'+Math.round(mtimeMs))};
       const loudnessOf=name=>cached('loud:'+edition(name),3600000,()=>decoding(()=>{stats.decode++;return loudness(video(name),align)}));
@@ -274,17 +296,17 @@ export async function start({port=3001,memory=false,admin=false,hls,delay=15,fai
         if(source==='embedded')return(await inside(name))[lang]??reject(404);
         if(source==='provider')return(await offered(name,id,lang))?.text??reject(404);
         if(source!=='library')reject(400);
-        const path=join(runtime,name+'.'+lang+'.vtt');
-        return existsSync(path)?readFileSync(path,'utf8'):reject(404);
+        const path=sidecar(name,lang);
+        return existsSync(path)&&statSync(path).size<=196608?readFileSync(path,'utf8'):reject(404);
       };
       if(get&&p==='/api/subtitles/tracks'){
         const id=q.get('id'),name=media(id,Number(q.get('episode')||1));
-        const own=await inside(name).catch(()=>({})),tracks=[];
+        const inFile=await inside(name).catch(()=>({})),tracks=[];
         for(const lang of ['es','en']){
-          if(own[lang])tracks.push({source:'embedded',lang,verified:true});
+          if(inFile[lang])tracks.push({source:'embedded',lang,verified:true});
           const found=await offered(name,id,lang);
           if(found)tracks.push({source:'provider',lang,verified:found.verified});
-          if(existsSync(join(runtime,name+'.'+lang+'.vtt')))tracks.push({source:'library',lang,verified:true});
+          if(existsSync(sidecar(name,lang)))tracks.push({source:'library',lang,verified:true});
         }
         return json({tracks});
       }
@@ -306,7 +328,8 @@ export async function start({port=3001,memory=false,admin=false,hls,delay=15,fai
         return json({...answer,cached:false});
       }
       if(get&&p.startsWith('/media/')){
-        const name=p.slice(7);
+        const name=p.slice(7),mine=own.get(name.replace(/\.mp4$/,''));
+        if(mine){allow('movie');return file(req,res,mine.path)}
         if(!/^(match\.m3u8|match\.mp4|part(?:[0-9]|1[01])\.ts|film\.mp4|sea\.mp4)$/.test(name))reject(404);
         const match=name.startsWith('match')||name.startsWith('part');
         allow(match?'live':'movie');if(match&&!ready)reject(404);
@@ -355,6 +378,6 @@ export async function start({port=3001,memory=false,admin=false,hls,delay=15,fai
 }
 if(process.argv[1]&&resolve(process.argv[1])===import.meta.filename){
   const hls=process.env.FUBOL_DEMO_HLS||join(root,'../web/node_modules/hls.js/dist/hls.light.min.js');
-  const {origin}=await start({port:Number(process.env.FUBOL_DEMO_PORT||3001),admin:process.argv.includes('--admin-demo'),hls,subtitleProvider:process.env.FUBOL_SUBS_PROVIDER});
+  const {origin}=await start({port:Number(process.env.FUBOL_DEMO_PORT||3001),admin:process.argv.includes('--admin-demo'),hls,subtitleProvider:process.env.FUBOL_SUBS_PROVIDER,library:process.env.FUBOL_LIBRARY});
   console.log('Fubol local · '+origin);
 }
