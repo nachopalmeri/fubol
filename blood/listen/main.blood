@@ -1,0 +1,27 @@
+/// `fubol-listen MODEL SOUND.wav [--english] [--language CODE]` writes what is said as SRT.
+namespace fubol.listen
+
+pub fn main() -> u8 needs { std.sys.Host } {
+    let args = std.os.args()
+    if args.len() < 2 { std.sys.Stdio.eprintln("usage: fubol-listen MODEL SOUND.wav [--english] [--language CODE]"); return 2 }
+    provide { std.tasks.PoolTasks } { listen(args) }
+}
+
+priv fn listen(args: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } {
+    let language: str = ""
+    for i in 2..args.len() {
+        if args[i] == "--language" && i + 1 < args.len() { language = args[i + 1].clone() }
+    }
+    let task: bloodstream.words.Task = if args.any({ x => x == "--english" }) { .English } else { .Same }
+    let model = (try std.sys.Fs.read(args[0].clone())).ok() ?? []
+    let sound = (try std.sys.Fs.read(args[1].clone())).ok() ?? []
+    let read: Result<bloodstream.words.Model, std.Malformed> = try bloodstream.words.Model.read(move model)
+    let .Ok(weights) = move read else { std.sys.Stdio.eprintln("not a model"); return 1 }
+    let made: Result<bloodstream.words.Whisper, std.Malformed> = try bloodstream.words.Whisper.of(move weights)
+    let .Ok(whisper) = move made else { std.sys.Stdio.eprintln("not a Whisper model"); return 1 }
+    let wave: Result<bloodstream.words.Wave, std.Malformed> = try bloodstream.words.Wave.read(sound)
+    let .Ok(heard) = move wave else { std.sys.Stdio.eprintln("not a WAV file"); return 1 }
+    let lines = whisper.transcribe(heard.heard(), task, language)
+    let _written = try std.sys.Stdio.write_out(std.bytes.of_str(bloodstream.media.srt_of(lines)))
+    0
+}

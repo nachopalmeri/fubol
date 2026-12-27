@@ -1,0 +1,77 @@
+// Subtitle providers: the video fingerprint they are asked with, and the order
+// in which their answers are tried.
+
+// OpenSubtitles hash: file size plus the 64-bit words of the first and last
+// 64 KiB, modulo 2^64. Input is [size, 8 bytes LE][head][tail].
+@export("fubol_oshash")
+pub fn oshash(data: [u8], mut output: [u8]) -> i32 {
+    if data.len() != 131080 || output.len() < 16 { return -1 }
+    let low: u64 = 0
+    let high: u64 = 0
+    for w in 0..16385 {
+        let at = w * 8
+        low += word(data, at)
+        high = (high + word(data, at + 4) + low / 4294967296) % 4294967296
+        low = low % 4294967296
+    }
+    let digits = "0123456789abcdef"
+    for i in 0..16 {
+        let part = if i < 8 { high } else { low }
+        let shift = 7 - i % 8
+        let v = part
+        for _ in 0..shift {
+            v = v / 16
+        }
+        output[i] = digits.byte(v % 16)
+    }
+    16
+}
+
+priv fn word(data: [u8], at: u64) -> u64 {
+    data[at].to_u64() + data[at + 1].to_u64() * 256 + data[at + 2].to_u64() * 65536 + data[at + 3].to_u64() * 16777216
+}
+
+@derive(std.Json)
+priv struct Offer {
+    url: str,
+    lang: str,
+    m: str = "",
+}
+
+@derive(std.Json)
+priv struct Offers {
+    subtitles: Vec<Offer> = [],
+}
+
+// Candidates for one language, those matched by fingerprint first, at most three.
+priv fn rank(response: str, lang: str) -> Vec<str> {
+    let out: Vec<str> = []
+    if response.len() > 262144 { return out }
+    let offers = std.json.decode<Offers>(response) ?? Offers {}
+    for exact in [true, false] {
+        for offer in offers.subtitles {
+            let wanted = match offer.lang {
+                "es" => "es",
+                "spa" => "es",
+                "es-419" => "es",
+                "en" => "en",
+                "eng" => "en",
+                _ => "",
+            }
+            if wanted == lang && (offer.m == "h") == exact && out.len() < 3 {
+                out.push(offer.url.clone())
+            }
+        }
+    }
+    out
+}
+
+test "candidates by language, fingerprint matches first" {
+    let body = "{\"subtitles\":[{\"url\":\"a\",\"lang\":\"spa\"},{\"url\":\"b\",\"lang\":\"eng\"},{\"url\":\"c\",\"lang\":\"es\",\"m\":\"h\"}]}"
+    let es = rank(body, "es")
+    assert es.len() == 2
+    assert es[0] == "c"
+    assert es[1] == "a"
+    assert rank(body, "en").len() == 1
+    assert rank("nonsense", "es").is_empty()
+}

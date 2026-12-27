@@ -1,0 +1,9 @@
+/// Speech to subtitles on this machine, with Bloodstream's Whisper (MIT).
+Package {
+    name: "fubol.listen"
+    entry: "fubol.listen.main"
+    deps: [
+        Dep { name: "bloodstream.media" }
+        Dep { name: "bloodstream.words" }
+    ]
+}

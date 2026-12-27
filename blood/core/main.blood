@@ -1,0 +1,602 @@
+@export("fubol_dispatch")
+pub fn dispatch(input: [u8], mut output: [u8]) -> i32 {
+    let message = std.text.from_utf8_slice(input) ?? ""
+    let result = handle(message)
+    if result.len() > output.len() { return -1 }
+    for i in 0..result.len() {
+        output[i] = result.byte(i)
+    }
+    result.len().to_i32()
+}
+
+@derive(std.Json)
+priv struct Request {
+    op: str,
+    text: str = "",
+    id: str = "",
+    x: i64 = 0,
+    y: i64 = 0,
+    z: i64 = 0,
+    role: str = "viewer",
+    route: str = "/",
+    scope: str = "all",
+    query: str = "",
+    flags: str = "",
+    saved: str = "",
+    ready: bool = true,
+    games: Vec<Game> = [],
+    channels: Vec<Channel> = [],
+    library: Vec<Shelved> = [],
+}
+
+// A video from the folder the owner pointed the server at.
+@derive(std.Json)
+priv struct Shelved {
+    id: str,
+    title: str,
+}
+
+priv fn bounded(value: i64) -> i64 {
+    std.num.clamp(value, -600000, 600000)
+}
+
+priv fn progress(value: i64, duration: i64) -> i64 {
+    if duration < 1 || duration > 86400000 || value <= 0 { return 0 }
+    if value >= duration || value * 100 >= duration * 96 { return 0 }
+    value
+}
+
+priv fn verdict(count: i64, waiting: i64, watched: i64, alternate: bool) -> str {
+    if count == 0 || waiting < 1200 { return "ok" }
+    if alternate && (count >= 3 || (watched >= 30000 && waiting * 100 >= std.num.min(watched, 120000) * 15)) {
+        return "switch"
+    }
+    "more-margin"
+}
+
+priv fn stamp(text: str) -> i64 {
+    let parts = text.trim().replace(",", ".").split(":")
+    if parts.len() < 2 || parts.len() > 3 { return -1 }
+    let i = parts.len() - 1
+    let h = if i == 2 { std.num.parse_i64(parts[0]) ?? -1 } else { 0 }
+    let m = std.num.parse_i64(parts[i - 1]) ?? -1
+    let sec = parts[i].split(".")
+    if sec.len() != 2 || sec[1].is_empty() || sec[1].len() > 3 { return -1 }
+    let s = std.num.parse_i64(sec[0]) ?? -1
+    let scale: i64 = if sec[1].len() == 1 { 100 } else if sec[1].len() == 2 { 10 } else { 1 }
+    let ms = (std.num.parse_i64(sec[1]) ?? -1) * scale
+    if h < 0 || h > 24 || m < 0 || m >= 60 || s < 0 || s >= 60 || ms < 0 || ms > 999 { return -1 }
+    h * 3600000 + m * 60000 + s * 1000 + ms
+}
+
+@derive(std.Json)
+priv struct Cue {
+    start: i64,
+    end: i64,
+    text: str,
+}
+
+priv fn read_cues(data: str) -> Vec<Cue> {
+    read_up_to(data, 196608, 3000)
+}
+
+priv fn read_up_to(data: str, bytes: u64, most: u64) -> Vec<Cue> {
+    let cues: Vec<Cue> = []
+    if data.len() > bytes { return cues }
+    if data.contains("[Events]") && data.contains("\nDialogue:") { return ass_cues(data) }
+    let blocks = data.replace("\r", "").split("\n\n")
+    for block in blocks {
+        let lines = block.trim().split("\n")
+        if lines.len() < 2 { continue }
+        let idx: u64 = if lines[0].contains("-->") { 0 } else { 1 }
+        if idx + 1 >= lines.len() { continue }
+        let times = lines[idx].split("-->")
+        if times.len() != 2 { continue }
+        let a = stamp(times[0])
+        let b = stamp(times[1].trim().split(" ")[0])
+        if a < 0 || b <= a { continue }
+        let words = std.text.join(lines.slice(idx + 1, lines.len()), "\n")
+        if words.len() > 1000 || words.is_empty() { continue }
+        cues.push(Cue { start: a, end: b, text: move words })
+        if cues.len() >= most { break }
+    }
+    cues
+}
+
+// Estimate a constant shift from matched cue text. Ignore ambiguous repeats.
+priv fn align(a: str, b: str) -> str {
+    let source = read_cues(a)
+    let reference = read_cues(b)
+    let shifts: Vec<i64> = []
+    let used = Set.new<str>()
+    for cue in source {
+        if cue.text.len() < 4 || !used.insert(cue.text.clone()) { continue }
+        let hits: i64 = 0
+        let delta: i64 = 0
+        for other in reference {
+            if cue.text == other.text {
+                hits += 1
+                delta = other.start - cue.start
+            }
+        }
+        if hits == 1 && bounded(delta) == delta { shifts.push(delta) }
+        if shifts.len() >= 64 { break }
+    }
+    if shifts.len() < 3 { return "unknown" }
+    shifts.sort()
+    let mid = shifts[shifts.len() / 2]
+    let agrees: u64 = 0
+    for d in shifts {
+        if d >= mid - 250 && d <= mid + 250 { agrees += 1 }
+    }
+    if agrees * 3 < shifts.len() * 2 { return "unknown" }
+    std.text.show(mid)
+}
+
+priv fn normalized(text: str) -> str {
+    let out = ""
+    for c in text.chars() {
+        let point = c.to_u64()
+        let n: u64 = if point >= 65 && point <= 90 { point + 32 } else { point }
+        if n >= 97 && n <= 122 || n >= 48 && n <= 57 {
+            let abc = "0123456789abcdefghijklmnopqrstuvwxyz"
+            let ix = if n >= 97 { n - 87 } else { n - 48 }
+            out.push(abc[ix..ix + 1])
+        } else {
+            out.push(match c {
+                193 => "a",
+                225 => "a",
+                201 => "e",
+                233 => "e",
+                205 => "i",
+                237 => "i",
+                211 => "o",
+                243 => "o",
+                218 => "u",
+                250 => "u",
+                209 => "n",
+                241 => "n",
+                _ => " ",
+            })
+        }
+    }
+    out.trim()
+}
+
+@derive(std.Json)
+priv struct Item {
+    id: str,
+    title: str,
+    kind: str,
+    detail: str,
+    path: str,
+    media: str,
+}
+
+priv fn catalog(library: [Shelved]) -> Vec<Item> {
+    let items: Vec<Item> = [
+        Item { id: "sur", title: "Sur vs Puerto", kind: "live", detail: "Fecha 8 · Relato en español", path: "/watch/live/sur", media: "match" },
+        Item { id: "orbita", title: "Órbita", kind: "movie", detail: "Una luna al borde del amanecer", path: "/movie/orbita", media: "film" },
+        Item { id: "deriva", title: "A la deriva", kind: "movie", detail: "Viaje por el mar austral", path: "/movie/deriva", media: "sea" },
+        Item { id: "horizonte", title: "Horizonte", kind: "series", detail: "Temporada 1 · Dos capítulos", path: "/series/horizonte", media: "sea" },
+    ]
+    for own in library {
+        if !own.id.starts_with("lib-") || items.len() > 500 { continue }
+        items.push(Item { id: own.id.clone(), title: own.title.clone(), kind: "movie", detail: "Tu biblioteca", path: "/movie/${own.id}", media: own.id.clone() })
+    }
+    items
+}
+
+priv fn entitled(scope: str, kind: str) -> bool {
+    scope == "all" || (scope == "live" && kind == "live") || (scope == "vod" && (kind == "series" || kind == "movie"))
+}
+
+priv fn selected(req: Request) -> Vec<Item> {
+    let items: Vec<Item> = []
+    let q = normalized(req.query)
+    for item in catalog(req.library) {
+        if !entitled(req.scope, item.kind) { continue }
+        if item.kind == "live" && !req.ready { continue }
+        if req.id != "" && req.id != item.id { continue }
+        if req.text != "" && req.text != item.kind { continue }
+        if !q.is_empty() && !normalized("${item.title} ${item.detail}").contains(q) { continue }
+        items.push(item.clone())
+    }
+    items
+}
+
+priv fn handle(message: str) -> str {
+    let req = std.json.decode<Request>(message) ?? Request { op: "invalid" }
+    match req.op {
+        "page" => "${nav(req)}<main>${page(req)}</main><footer>Fubol · Entorno local de prueba</footer>",
+        "matches" => std.json.encode(matches(req.games, req.channels)),
+        "tap" => std.text.show(tap(req.x, req.y)),
+        "audio" => audio_shift(req.text, req.query),
+        "allow" => if entitled(req.scope, req.text) { "yes" } else { "no" },
+        "route" => route_type(req.route, req.library),
+        "sources" => std.json.encode(sources(req.id, req.x, req.library)),
+        "fixtures" => fixtures(),
+        "playlist" => playlist(req.x),
+        "offset" => std.text.show(bounded(bounded(req.x) + bounded(req.y))),
+        "resume" => std.text.show(progress(req.x, req.y)),
+        "seek" => std.text.show(std.num.clamp(req.x, 0, std.num.max(req.y, 0))),
+        "stall" => verdict(req.x, req.y, req.z, req.ready),
+        "cues" => std.json.encode(read_cues(req.text)),
+        "rank" => std.json.encode(rank(req.text, req.query)),
+        "retime" => std.json.encode(retime(req.text, req.x, req.y, req.query)),
+        "align" => align(req.text, req.query),
+        "catalog" => std.json.encode(selected(req)),
+        "format" => if req.ready || req.text.ends_with(".m3u8") { "hls" } else { "mp4" },
+        _ => "invalid",
+    }
+}
+
+test "caps and shift" {
+    let s = "1\n00:00:01,400 --> 00:00:02,400\nHola\n\n2\n00:00:03,010 --> 00:00:04,000\nMundo"
+    let cues = read_cues(s)
+    assert cues.len() == 2
+    assert cues[0].start == 1400
+    assert stamp("00:61.234") == -1
+    assert align(s, s) == "unknown"
+    assert progress(9700, 10000) == 0
+    assert progress(9599, 10000) == 9599
+    assert verdict(3, 3600, 12000, true) == "switch"
+    assert verdict(3, 3600, 12000, false) == "more-margin"
+}
+
+test "catalog filtering" {
+    assert normalized("Órbita") == "orbita"
+    assert selected(Request { op: "catalog", query: "orb" }).len() == 1
+    assert selected(Request { op: "catalog", scope: "live", ready: false }).is_empty()
+}
+priv fn escape(text: str) -> str {
+    text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("'", "&#39;").replace("\"", "&quot;")
+}
+
+priv fn tab(route: str, path: str, label: str) -> str {
+    let active = if route == path { " aria-current='page'" } else { "" }
+    "<a href='$path'$active>${icon(path)}<span>$label</span></a>"
+}
+
+priv fn icon(path: str) -> str {
+    let shape = match path {
+        "/" => "M3 11L12 4L21 11V20H15V14H9V20H3Z",
+        "/live" => "M12 9a3 3 0 100 6a3 3 0 100-6M6 6a8 8 0 000 12M18 6a8 8 0 010 12",
+        "/peliculas" => "M4 5H20V19H4ZM8 5V19M16 5V19M4 12H8M16 12H20",
+        "/series" => "M4 8H20V19H4ZM7 5H17M9 2H15",
+        "/aprender" => "M4 5H20V16H11L6 20V16H4ZM8 9H16M8 12H13",
+        _ => "M11 4a7 7 0 100 14a7 7 0 100-14M16 16L21 21",
+    }
+    "<svg class='icon' viewBox='0 0 24 24' aria-hidden='true' focusable='false'><path d='$shape'/></svg>"
+}
+
+// Original 2:3 artwork, drawn here so the home needs no image requests.
+priv fn poster(id: str) -> str {
+    if id.starts_with("lib-") {
+        return "<svg class='poster' viewBox='0 0 200 300' aria-hidden='true' focusable='false'><rect width='200' height='300' fill='#232a3d'/><rect x='38' y='96' width='124' height='92' rx='8' fill='none' stroke='#aebbe0' stroke-width='3'/><path d='M84 118L124 142L84 166Z' fill='#fff0c9'/></svg>"
+    }
+    let art = match id {
+        "orbita" => "<rect width='200' height='300' fill='#141833'/><circle cx='100' cy='118' r='78' fill='#5a2c55'/><circle cx='100' cy='118' r='52' fill='#ffc08a'/><ellipse cx='100' cy='118' rx='92' ry='24' fill='none' stroke='#ffe9c9' stroke-width='2' transform='rotate(-18 100 118)'/><circle cx='181' cy='90' r='6' fill='#fff8ee'/><path d='M0 232Q55 196 106 224T200 214V300H0Z' fill='#2d2850'/><path d='M0 266Q70 236 130 260T200 252V300H0Z' fill='#0f1530'/>",
+        "deriva" => "<rect width='200' height='300' fill='#d9ece6'/><circle cx='146' cy='64' r='26' fill='#f2955c'/><path d='M0 150Q60 118 112 142T200 132V300H0Z' fill='#27546a'/><rect y='172' width='200' height='128' fill='#0d5a6e'/><path d='M92 84V178H48Z' fill='#fff8ee'/><path d='M98 104L134 178H98Z' fill='#ffd596'/><path d='M40 182H150L132 198H58Z' fill='#201c29'/><path d='M14 222H92M60 246H180M24 270H126' stroke='#8fd4dd' stroke-width='3' stroke-linecap='round'/>",
+        "horizonte" => "<rect width='200' height='300' fill='#f0b46a'/><rect y='96' width='200' height='204' fill='#c9603f'/><circle cx='100' cy='176' r='60' fill='#fff0c9'/><rect y='176' width='200' height='124' fill='#33233f'/><path d='M96 176L22 300H62L99 176ZM104 176L178 300H138L101 176Z' fill='#f0b46a'/><path d='M0 176H200' stroke='#fff0c9' stroke-width='2'/>",
+        _ => "<rect width='200' height='300' fill='#155243'/><path d='M0 0H50V300H0ZM100 0H150V300H100Z' fill='#1b624f'/><path d='M14 14H186V286H14ZM14 150H186M56 14V58H144V14M56 286V242H144V286' fill='none' stroke='#d5ebde' stroke-width='3'/><circle cx='100' cy='150' r='40' fill='none' stroke='#d5ebde' stroke-width='3'/><circle cx='100' cy='150' r='9' fill='#fff8ee'/>",
+    }
+    "<svg class='poster' viewBox='0 0 200 300' aria-hidden='true' focusable='false'>$art</svg>"
+}
+
+priv fn nav(r: Request) -> str {
+    let links = tab(r.route, "/", "Inicio")
+    if entitled(r.scope, "live") { links.push(tab(r.route, "/live", "En vivo")) }
+    if entitled(r.scope, "movie") {
+        links.push(tab(r.route, "/peliculas", "Películas"))
+        links.push(tab(r.route, "/series", "Series"))
+        links.push(tab(r.route, "/aprender", "Idiomas"))
+    }
+    links.push(tab(r.route, "/buscar", "Buscar"))
+    "<header><a class='brand' href='/' aria-label='Fubol, inicio'><i></i>fubol</a><nav>$links</nav><a class='account' href='/entrar'>Mi acceso</a></header>"
+}
+
+priv fn card(item: Item, r: Request) -> str {
+    let saved = r.saved.contains("|${item.id}|")
+    let mark = if saved { "♥" } else { "♡" }
+    let label = if saved { "Quitar de favoritos" } else { "Guardar en favoritos" }
+    let play = item.detail.clone()
+    for flag in r.flags.split("|") {
+        if flag.starts_with("${item.id}=") { play = "Quedan ${flag.split("=")[1]} min" }
+    }
+    let title = escape(item.title)
+    "<article><a href='${item.path}'>${poster(item.id)}<h3>$title</h3><small>$play</small></a><button class='heart' data-fav='${item.id}' aria-label='$label · $title' aria-pressed='$saved'>$mark</button></article>"
+}
+
+priv fn shelf(r: Request, kind: str, heading: str) -> str {
+    let list = ""
+    for item in selected(r) {
+        if kind == "saved" && !r.saved.contains("|${item.id}|") { continue }
+        if kind == "resume" && !r.flags.contains("|${item.id}=") { continue }
+        if kind == "media" && item.kind == "live" { continue }
+        if kind == "movie" && item.kind != "movie" { continue }
+        if kind == "series" && item.kind != "series" { continue }
+        list.push(card(item, r))
+    }
+    if list.is_empty() {
+        if kind == "all" { return "<p role='status'>No encontramos títulos. Probá con otro nombre.</p>" }
+        return ""
+    }
+    "<section><h2>$heading</h2><div class='row'><button class='more back' hidden aria-label='Volver · $heading'>‹</button><div class='shelf'>$list</div><button class='more' hidden aria-label='Ver más · $heading'>›</button></div></section>"
+}
+
+priv fn live_panel(r: Request) -> str {
+    if !entitled(r.scope, "live") { return "" }
+    if !r.ready { return "<section><h2>En vivo</h2><p role='status'>Sin señales disponibles. <a href='/live'>Volver a consultar</a></p></section>" }
+    "<section class='pitch'><div><span class='pill'>● Partido de prueba</span><h1>Sur <em>vs</em> Puerto</h1><p>Fecha 8 · Estadio del Sur</p><a class='primary' href='/watch/live/sur'>▶ Ver partido</a> <button data-share>Compartir</button></div><div class='crests' aria-hidden='true'><b>S</b><b>P</b></div></section>"
+}
+
+priv fn player(item: Item, episode: i64) -> str {
+    let back = if item.kind == "live" { "/live" } else { "/" }
+    let title = escape(if item.kind == "series" { "${item.title} · Capítulo $episode" } else { item.title.clone() })
+    let link = if item.kind == "series" && episode == 1 { "<a id='next' href='/watch/series/horizonte?episode=2'>Siguiente capítulo →</a>" } else { "" }
+    let controls = if item.kind == "live" {
+        "<button id='edge'>Ir al vivo</button><button id='switch'>Cambiar copia</button>"
+    } else {
+        "<button data-jump='-10'>−10 s</button><button data-jump='10'>+10 s</button><select id='speed' aria-label='Velocidad'><option value='0.75'>0,75×</option><option value='1'>1×</option><option value='1.25'>1,25×</option><option value='1.5'>1,5×</option><option value='2'>2×</option></select><select id='quality' aria-label='Calidad' hidden></select><select id='audio' aria-label='Pista de audio' hidden></select>"
+    }
+    "<div class='watch' data-id='${item.id}' data-type='${item.kind}' data-episode='$episode'><a href='$back'>← Volver</a><h1>$title</h1><div class='stage'><div><div id='screen'><video playsinline preload='metadata' poster='/art/${item.media}.jpg' aria-label='$title'></video><div id='captions'></div></div><div class='transport'><button id='play'>Reproducir</button>$controls<button id='mute'>Silenciar</button><button id='pip'>Ventana flotante</button><button id='full'>Pantalla completa</button></div><div class='rail'><input aria-label='Posición' id='time' type='range' min='0' max='24' step='0.1' value='0'><output id='clock'>0:00</output></div><p id='state' role='status'>Preparando video…</p><button id='retry' hidden>Reintentar</button>$link</div>${subtitle_panel()}</div></div>"
+}
+
+priv fn subtitle_panel() -> str {
+    "<aside><h2>Subtítulos</h2><label>Idioma<select id='lang'><option value='es'>Español</option><option value='en'>Inglés</option><option value='dual'>Español e inglés</option><option value='off'>Sin subtítulos</option></select></label><label>Origen<select id='source'></select></label><label>Tamaño<select id='size'><option value='small'>Chico</option><option value='normal'>Normal</option><option value='large'>Grande</option><option value='huge'>Muy grande</option></select></label><button id='make' hidden>Crear subtítulos escuchando el video</button><label>Archivo local SRT, VTT o ASS<input type='file' id='subs' accept='.srt,.vtt,.ass,.ssa'></label><h3>Sincronización</h3><div class='shift'><button data-shift='-100' aria-label='Adelantar 100 ms'>−</button><output id='offset'>0 ms</output><button data-shift='100' aria-label='Retrasar 100 ms'>+</button></div><p>Un valor positivo retrasa el texto.</p><button id='autosync'>Sincronizar con el audio</button><button id='propose' hidden>Probar la corrección</button><button id='reset'>Restablecer</button><p role='status' id='sync'></p><details><summary>Diálogos</summary><div id='transcript'></div></details></aside>"
+}
+
+priv fn page(r: Request) -> str {
+    if r.route == "/" {
+        let hero = if entitled(r.scope, "live") { live_panel(r) } else { "<h1>Tu biblioteca</h1>" }
+        let local = if entitled(r.scope, "movie") { "<p><a href='/movie/local'>Abrir un video local →</a></p>" } else { "" }
+        return "$hero${shelf(r, "resume", "Seguir viendo")}${shelf(r, "saved", "Favoritos")}${shelf(r, "media", "Cine y series")}$local"
+    }
+    if r.route == "/buscar" {
+        return "<h1>Buscar</h1><form action='/buscar'><input type='search' maxlength='100' name='q' placeholder='Equipo, película o serie' value='${escape(r.query)}' aria-label='Buscar en Fubol'><button>Buscar</button></form>${shelf(r, "all", "Resultados")}"
+    }
+    if r.route == "/entrar" || r.route == "/admin/login" {
+        let admin = if r.role == "admin" { "<a href='/admin'>Administrar</a>" } else { "" }
+        return "<h1>Mi acceso</h1><p>Sesión local de prueba.</p><form id='login'><label>Código familiar<input name='code' required maxlength='64' autocomplete='off'></label><button>Entrar</button></form><button id='logout'>Cerrar sesión</button><button id='demo'>Usar la demo</button>$admin"
+    }
+    if r.route == "/admin" && r.role == "admin" {
+        let toggle = if r.ready { "Pausar fuente" } else { "Activar fuente" }
+        return "<h1>Administrar</h1><h2>Señal local</h2><button id='toggle'>$toggle</button><h2>Acceso familiar</h2><form id='invite'><select name='scope' aria-label='Permiso'><option value='live'>Solo fútbol</option><option value='vod'>Solo cine y series</option><option value='all'>Todo</option></select><button>Crear acceso</button></form><div id='links'></div>"
+    }
+    if r.route == "/live" && entitled(r.scope, "live") {
+        return "${live_panel(r)}<h2>Agenda</h2><p>Hoy · Sur vs Puerto · Simulación local</p><details><summary>Mañana</summary><p>Río vs Central · Señal por confirmar</p></details>"
+    }
+    if entitled(r.scope, "movie") {
+        if r.route == "/peliculas" { return "${shelf(r, "movie", "Películas")}<a href='/movie/local'>Abrir un video local →</a>" }
+        if r.route == "/series" { return shelf(r, "series", "Series") }
+        if r.route == "/aprender" { return "<h1>Idiomas</h1><p>Elegí dos idiomas en el reproductor. Abrí Diálogos para repetir una frase.</p>${shelf(r, "media", "Practicar con una escena")}" }
+        if r.route == "/series/horizonte" {
+            return "<h1>Horizonte</h1><h2>Temporada 1</h2><p><a href='/watch/series/horizonte?episode=1'>1. El cruce</a></p><p><a href='/watch/series/horizonte?episode=2'>2. La llegada</a></p>"
+        }
+        if r.route == "/movie/local" {
+            let local = Item { id: "local", title: "Mi video", kind: "movie", detail: "", path: "", media: "film" }
+            return "<label>Video propio<input type='file' id='file' accept='video/mp4,video/webm'></label>${player(local, 0)}"
+        }
+    }
+    for item in selected(r) {
+        if r.route == item.path { return player(item, 0) }
+        if item.kind == "series" && r.route == "/watch/series/horizonte" && (r.x == 1 || r.x == 2) { return player(item, r.x) }
+    }
+    "<h1>Contenido no disponible</h1><a href='/'>Volver al inicio</a>"
+}
+
+priv fn route_type(path: str, library: [Shelved]) -> str {
+    for page_path in ["/", "/live", "/movie/local", "/peliculas", "/series", "/watch/series/horizonte", "/buscar", "/entrar", "/aprender", "/admin", "/admin/login"] {
+        if page_path == path { return "page" }
+    }
+    for item in catalog(library) {
+        if path == item.path { return "page" }
+    }
+    "unknown"
+}
+
+priv fn playlist(sequence: i64) -> str {
+    if sequence < 0 || sequence > 1000000000 { return "" }
+    let out = "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:$sequence\n#EXT-X-DISCONTINUITY-SEQUENCE:${sequence / 12}\n"
+    for idx in 0..6 {
+        let part = (sequence + idx.to_i64()) % 12
+        if part == 0 && idx > 0 { out.push("#EXT-X-DISCONTINUITY\n") }
+        out.push("#EXTINF:2.000,\npart$part.ts\n")
+    }
+    out
+}
+
+@derive(std.Json)
+priv struct Source {
+    url: str,
+    kind: str,
+    name: str,
+}
+
+priv fn sources(id: str, episode: i64, library: [Shelved]) -> Vec<Source> {
+    if id == "sur" {
+        return [
+            Source { url: "/media/match.m3u8", kind: "hls", name: "Cancha · HLS" },
+            Source { url: "/media/match.mp4", kind: "mp4", name: "Respaldo · Grabación" },
+        ]
+    }
+    // Two sizes and two voices of the same clip, with a plain file behind it.
+    if id == "deriva" {
+        return [
+            Source { url: "/media/multi.m3u8", kind: "hls", name: "Varias calidades y audios" },
+            Source { url: "/media/sea.mp4", kind: "mp4", name: "Copia local" },
+        ]
+    }
+    for item in catalog(library) {
+        if item.id == id {
+            let name = if item.kind == "series" && episode == 2 { "film" } else { item.media.clone() }
+            return [Source { url: "/media/$name.mp4", kind: "mp4", name: "Copia local" }]
+        }
+    }
+    []
+}
+
+priv fn fixtures() -> str {
+    "[{\"id\":\"sur\",\"home\":\"Sur\",\"away\":\"Puerto\",\"status\":\"live\"},{\"id\":\"rio\",\"home\":\"Río\",\"away\":\"Central\",\"status\":\"scheduled\"}]"
+}
+
+test "playlist rotation" {
+    assert playlist(11).contains("part11.ts\n#EXT-X-DISCONTINUITY\n#EXTINF:2.000,\npart0.ts")
+    assert playlist(12).contains("SEQUENCE:1\n#EXTINF")
+    assert sources("sur", 0, [])[0].kind == "hls"
+    assert sources("orbita", 0, [])[0].kind == "mp4"
+    let own = [Shelved { id: "lib-a1", title: "Clase" }]
+    assert sources("lib-a1", 0, own)[0].url == "/media/lib-a1.mp4"
+    assert route_type("/movie/lib-a1", own) == "page"
+    assert route_type("/movie/lib-a1", []) == "unknown"
+    assert !entitled("live", "movie")
+    assert !entitled("none", "live")
+}
+
+test "safe rendering" {
+    let html = page(Request { op: "page", route: "/buscar", query: "'><script>" })
+    assert !html.contains("<script>")
+    assert !page(Request { op: "page", route: "/admin" }).contains("Crear acceso")
+    assert !page(Request { op: "page", route: "/watch/live/sur", scope: "vod" }).contains("<video")
+}
+priv fn ass_cues(data: str) -> Vec<Cue> {
+    let out: Vec<Cue> = []
+    for line in data.lines() {
+        if !line.starts_with("Dialogue:") { continue }
+        let fields = line.split(",")
+        if fields.len() < 10 { continue }
+        let a = stamp(fields[1])
+        let b = stamp(fields[2])
+        if a < 0 || b <= a { continue }
+        let words = plain(std.text.join(fields.slice(9, fields.len()), ",").replace("\\N", "\n"))
+        if words.len() > 1000 || words.is_empty() { continue }
+        out.push(Cue { start: a, end: b, text: move words })
+        if out.len() >= 3000 { break }
+    }
+    // ASS events come in authoring order; alignment needs playback order.
+    out.sort_by { (a: Cue, b: Cue) -> Ordering => a.start.cmp(b.start) }
+    out
+}
+
+// Drops ASS override blocks such as {\an8}.
+priv fn plain(text: str) -> str {
+    let parts = text.split("{")
+    let out: str = parts[0].clone()
+    for i in 1..parts.len() {
+        let rest = parts[i].split("}")
+        if rest.len() > 1 {
+            // {\p1} starts a vector drawing: what follows is not text.
+            if !rest[0].contains("\\p1") { out.push(std.text.join(rest.slice(1, rest.len()), "}")) }
+        } else {
+            out.push("{")
+            out.push(parts[i])
+        }
+    }
+    std.text.join(std.text.join(out.split("\\h"), " ").split("\\n"), "\n")
+}
+
+test "ass events are ordered and stripped" {
+    let cues = read_cues("[Events]\nDialogue: 0,0:00:05.00,0:00:06.00,D,,0,0,0,,{\\an8}Dos\nDialogue: 0,0:00:01.00,0:00:02.00,D,,0,0,0,,Uno")
+    assert cues.len() == 2
+    assert cues[0].text == "Uno"
+    assert cues[1].text == "Dos"
+    assert read_cues("1\n00:00:01,000 --> 00:00:02,000\n[Events]").len() == 1
+}
+
+priv fn tap(now: i64, start: i64) -> i64 {
+    let diff = std.num.clamp(now, 0, 86400000) - std.num.clamp(start, 0, 86400000) - 300
+    let rounded = if diff < 0 { (diff - 49) / 100 } else { (diff + 50) / 100 }
+    bounded(rounded * 100)
+}
+
+// Input consists of sparse, paired audio onset markers in milliseconds.
+priv fn audio_shift(recorded: str, transcript: str) -> str {
+    let a = recorded.split(",")
+    let b = transcript.split(",")
+    if a.len() != b.len() || a.len() < 4 || a.len() > 256 { return "unknown" }
+    let deltas: Vec<i64> = []
+    for i in 0..a.len() {
+        let x = std.num.parse_i64(a[i]) ?? -1
+        let y = std.num.parse_i64(b[i]) ?? -1
+        if x < 0 || y < 0 || x > 86400000 || y > 86400000 { return "unknown" }
+        deltas.push(x - y)
+    }
+    deltas.sort()
+    let mid = deltas[deltas.len() / 2]
+    let votes: u64 = 0
+    for d in deltas {
+        if d >= mid - 350 && d <= mid + 350 { votes += 1 }
+    }
+    if votes * 4 < deltas.len() * 3 || bounded(mid) != mid { return "unknown" }
+    std.text.show(mid)
+}
+
+@derive(std.Json)
+priv struct Game {
+    home: str,
+    away: str,
+    station: str = "",
+}
+
+@derive(std.Json)
+priv struct Channel {
+    id: str,
+    name: str,
+    spanish: bool = false,
+}
+
+priv fn team(label: str) -> str {
+    let name = normalized(label)
+    match name {
+        "bolonia" => "bologna",
+        "napoles" => "napoli",
+        "niza" => "nice",
+        "marsella" => "marseille",
+        "brujas" => "brugge",
+        _ => name,
+    }
+}
+
+priv fn matches(games: Vec<Game>, channels: Vec<Channel>) -> Vec<str> {
+    let index = Map.new<str, str>()
+    for row in channels {
+        let sides = row.name.split(" vs ")
+        if sides.len() == 2 {
+            let home = team(sides[0])
+            let away = team(sides[1])
+            if home.is_empty() || away.is_empty() { continue }
+            let key = "$home|$away"
+            if !index.contains(key) || row.spanish {
+                index.insert(move key, row.id.clone())
+                index.insert("$away|$home", row.id.clone())
+            }
+        } else {
+            let key = team(row.name)
+            if !key.is_empty() && (!index.contains(key) || row.spanish) { index.insert(move key, row.id.clone()) }
+        }
+    }
+    let hits: Vec<str> = []
+    for game in games {
+        let key = "${team(game.home)}|${team(game.away)}"
+        let id = index.get(key) ?? (index.get(team(game.station)) ?? "")
+        hits.push(move id)
+    }
+    hits
+}
+
+test "station and Spanish narration" {
+    let rows: Vec<Channel> = [Channel { id: "a", name: "Bologna vs Como" }, Channel { id: "b", name: "Bologna vs Como", spanish: true }, Channel { id: "c", name: "Canal" }]
+    let games: Vec<Game> = [Game { home: "Como", away: "Bolonia", station: "Canal" }, Game { home: "Como", away: "Otro", station: "Canal" }]
+    let ids = matches(games, rows)
+    assert ids[0] == "b"
+    assert ids[1] == "c"
+}
+
+test "fractional captions and reaction time" {
+    assert tap(1701, 1000) == 400
+    assert tap(900, 1000) == -400
+    assert stamp("01:01:17.42") == 3677420
+    assert audio_shift("1200,4200,5200,9800", "1000,4000,5000,9600") == "200"
+    assert audio_shift("1200,4200,5400,9800", "100,800,1300,9600") == "unknown"
+}
