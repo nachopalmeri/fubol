@@ -30,6 +30,13 @@ one has the wrong frame rate, on purpose. Both are corrected from the audio.
   Otherwise the track is left as it was and the manual buttons stay.
 - Cached by video file and track text. The manual nudge is added on top.
 
+## Home
+
+Poster rows with a side rail on wide screens, original SVG art rendered by the
+WebAssembly and arrow-key navigation, following the Nuvio screenshot the owner
+referenced. No debrid service or torrent aggregator is part of this.
+`node tests/shots.mjs <label>` captures it at 390 and 1440 px (see `evidence/`).
+
 ## Test and measure
 
 ```sh

@@ -6,6 +6,37 @@ export async function api(path,body,method=body?'POST':'GET',wait=8000){
   return res.json();
 }
 const msg=text=>$('#notice').textContent=text;
+// Poster rows: a button for what does not fit, arrows for keyboard and remote.
+function rows(){
+  const list=[...document.querySelectorAll('.row')];
+  const fit=()=>{
+    for(const row of list){
+      const shelf=row.querySelector('.shelf');
+      row.querySelector('.more').hidden=shelf.scrollLeft+shelf.clientWidth>=shelf.scrollWidth-4;
+    }
+  };
+  for(const row of list){
+    const shelf=row.querySelector('.shelf');
+    row.querySelector('.more').onclick=()=>shelf.scrollBy({left:shelf.clientWidth*.8,behavior:'smooth'});
+    shelf.onscroll=fit;
+  }
+  addEventListener('resize',fit);fit();
+  document.addEventListener('keydown',e=>{
+    const card=e.target.closest?.('.shelf article');
+    if(!card||!e.key.startsWith('Arrow')||e.ctrlKey||e.altKey||e.metaKey)return;
+    const cards=[...card.parentElement.children],at=cards.indexOf(card);
+    let next;
+    if(e.key==='ArrowLeft')next=cards[at-1];
+    else if(e.key==='ArrowRight')next=cards[at+1];
+    else{
+      const shelves=[...document.querySelectorAll('.shelf')];
+      const other=shelves[shelves.indexOf(card.parentElement)+(e.key==='ArrowDown'?1:-1)];
+      next=other?.children[Math.min(at,other.children.length-1)];
+    }
+    if(!next)return;
+    e.preventDefault();next.querySelector('a').focus();
+  });
+}
 async function run(){
   const [core,view]=await Promise.all([fetch('/fubol.wasm').then(r=>r.arrayBuffer()).then(connect),api('/api/view')]);
   const {prefs,ready,scope,role}=view;
@@ -16,6 +47,7 @@ async function run(){
   $('#root').innerHTML=core('page',{role,scope,route,query:route==='/buscar'?(params.get('q')||'').slice(0,100):'',ready,x:[1,2].includes(episode)?episode:1,saved:'|'+saved.join('|')+'|',flags:'|'+active.join('|')+'|'});
   document.title=($('h1')?.textContent||$('h2')?.textContent||'Inicio')+' · Fubol';
   if($('video')){const {mount}=await import('./player.mjs');await mount(core,prefs,api,msg)}
+  rows();
   document.querySelectorAll('[data-fav]').forEach(button=>button.onclick=async()=>{
     const id=button.dataset.fav;
     await api('/api/favorites',{id,saved:!saved.includes(id)});

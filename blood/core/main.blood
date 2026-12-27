@@ -237,7 +237,30 @@ priv fn escape(text: str) -> str {
 
 priv fn tab(route: str, path: str, label: str) -> str {
     let active = if route == path { " aria-current='page'" } else { "" }
-    "<a href='$path'$active>$label</a>"
+    "<a href='$path'$active>${icon(path)}<span>$label</span></a>"
+}
+
+priv fn icon(path: str) -> str {
+    let shape = match path {
+        "/" => "M3 11L12 4L21 11V20H15V14H9V20H3Z",
+        "/live" => "M12 9a3 3 0 100 6a3 3 0 100-6M6 6a8 8 0 000 12M18 6a8 8 0 010 12",
+        "/peliculas" => "M4 5H20V19H4ZM8 5V19M16 5V19M4 12H8M16 12H20",
+        "/series" => "M4 8H20V19H4ZM7 5H17M9 2H15",
+        "/aprender" => "M4 5H20V16H11L6 20V16H4ZM8 9H16M8 12H13",
+        _ => "M11 4a7 7 0 100 14a7 7 0 100-14M16 16L21 21",
+    }
+    "<svg class='icon' viewBox='0 0 24 24' aria-hidden='true' focusable='false'><path d='$shape'/></svg>"
+}
+
+// Original 2:3 artwork, drawn here so the home needs no image requests.
+priv fn poster(id: str) -> str {
+    let art = match id {
+        "orbita" => "<rect width='200' height='300' fill='#141833'/><circle cx='100' cy='118' r='78' fill='#5a2c55'/><circle cx='100' cy='118' r='52' fill='#ffc08a'/><ellipse cx='100' cy='118' rx='92' ry='24' fill='none' stroke='#ffe9c9' stroke-width='2' transform='rotate(-18 100 118)'/><circle cx='181' cy='90' r='6' fill='#fff8ee'/><path d='M0 232Q55 196 106 224T200 214V300H0Z' fill='#2d2850'/><path d='M0 266Q70 236 130 260T200 252V300H0Z' fill='#0f1530'/>",
+        "deriva" => "<rect width='200' height='300' fill='#d9ece6'/><circle cx='146' cy='64' r='26' fill='#f2955c'/><path d='M0 150Q60 118 112 142T200 132V300H0Z' fill='#27546a'/><rect y='172' width='200' height='128' fill='#0d5a6e'/><path d='M92 84V178H48Z' fill='#fff8ee'/><path d='M98 104L134 178H98Z' fill='#ffd596'/><path d='M40 182H150L132 198H58Z' fill='#201c29'/><path d='M14 222H92M60 246H180M24 270H126' stroke='#8fd4dd' stroke-width='3' stroke-linecap='round'/>",
+        "horizonte" => "<rect width='200' height='300' fill='#f0b46a'/><rect y='96' width='200' height='204' fill='#c9603f'/><circle cx='100' cy='176' r='60' fill='#fff0c9'/><rect y='176' width='200' height='124' fill='#33233f'/><path d='M96 176L22 300H62L99 176ZM104 176L178 300H138L101 176Z' fill='#f0b46a'/><path d='M0 176H200' stroke='#fff0c9' stroke-width='2'/>",
+        _ => "<rect width='200' height='300' fill='#155243'/><path d='M0 0H50V300H0ZM100 0H150V300H100Z' fill='#1b624f'/><path d='M14 14H186V286H14ZM14 150H186M56 14V58H144V14M56 286V242H144V286' fill='none' stroke='#d5ebde' stroke-width='3'/><circle cx='100' cy='150' r='40' fill='none' stroke='#d5ebde' stroke-width='3'/><circle cx='100' cy='150' r='9' fill='#fff8ee'/>",
+    }
+    "<svg class='poster' viewBox='0 0 200 300' aria-hidden='true' focusable='false'>$art</svg>"
 }
 
 priv fn nav(r: Request) -> str {
@@ -257,7 +280,7 @@ priv fn card(item: Item, r: Request) -> str {
     let mark = if saved { "♥" } else { "♡" }
     let label = if saved { "Quitar de favoritos" } else { "Guardar en favoritos" }
     let play = if r.flags.contains("|${item.id}|") { "Seguir viendo" } else { item.detail.clone() }
-    "<article><a href='${item.path}'><img src='/art/${item.media}.jpg' width='640' height='360' alt=''><h3>${item.title}</h3><small>$play</small></a><button class='heart' data-fav='${item.id}' aria-label='$label · ${item.title}' aria-pressed='$saved'>$mark</button></article>"
+    "<article><a href='${item.path}'>${poster(item.id)}<h3>${item.title}</h3><small>$play</small></a><button class='heart' data-fav='${item.id}' aria-label='$label · ${item.title}' aria-pressed='$saved'>$mark</button></article>"
 }
 
 priv fn shelf(r: Request, kind: str, heading: str) -> str {
@@ -274,7 +297,7 @@ priv fn shelf(r: Request, kind: str, heading: str) -> str {
         if kind == "all" { return "<p role='status'>No encontramos títulos. Probá con otro nombre.</p>" }
         return ""
     }
-    "<section><h2>$heading</h2><div class='shelf'>$list</div></section>"
+    "<section><h2>$heading</h2><div class='row'><div class='shelf'>$list</div><button class='more' hidden aria-label='Ver más · $heading'>›</button></div></section>"
 }
 
 priv fn live_panel(r: Request) -> str {

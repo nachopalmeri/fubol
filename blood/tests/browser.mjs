@@ -32,6 +32,21 @@ async function follows(lang,lines,shift=0){
   }
 }
 try{
+  // Home: poster rows are reachable with the arrows, as with a TV remote.
+  await page.goto(app.origin+'/');
+  await page.waitForSelector('.shelf article a');
+  const focused=()=>page.evaluate(()=>document.activeElement.querySelector('h3')?.textContent);
+  await page.focus('.shelf article a');
+  assert.equal(await focused(),'Órbita');
+  await page.keyboard.press('ArrowRight');await page.keyboard.press('ArrowRight');
+  assert.equal(await focused(),'Horizonte');
+  await page.keyboard.press('ArrowRight');await page.keyboard.press('ArrowLeft');
+  assert.equal(await focused(),'A la deriva');
+  await page.setViewportSize({width:390,height:844});
+  await page.locator('.shelf').first().evaluate(el=>el.scrollTo(0,0));
+  assert.ok(await page.locator('.shelf').first().evaluate(el=>el.scrollWidth>el.clientWidth),'row should scroll on a phone');
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'home overflows at 390 px');
+  await page.setViewportSize({width:1440,height:900});
   const began=Date.now();
   await page.goto(app.origin+'/movie/orbita');
   await done('Español: sincronizado');
