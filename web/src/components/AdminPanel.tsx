@@ -337,7 +337,11 @@ export default function AdminPanel({ initialTab = "links" }: { initialTab?: Admi
     setError(null);
     try {
       const config: Record<string, unknown> = {};
-      if (sourceGroup.trim()) config.groupFilter = sourceGroup.trim();
+      if (editingId) {
+        config.groupFilter = sourceGroup.trim();
+      } else if (sourceGroup.trim()) {
+        config.groupFilter = sourceGroup.trim();
+      }
       if (sourceKind === "xtream") {
         if (sourceUser.trim()) config.username = sourceUser.trim();
         if (sourcePass) config.password = sourcePass;
@@ -358,11 +362,13 @@ export default function AdminPanel({ initialTab = "links" }: { initialTab?: Admi
       if (!payload.name || !payload.url) throw new Error("Nombre y URL son obligatorios");
 
       if (editingId) {
+        const currentUrl = sources?.find((item) => item.id === editingId)?.url;
         await request(`/api/admin/sources/${editingId}`, {
           method: "PATCH",
+          // An unchanged URL is omitted: under open access it is a masked copy.
           body: JSON.stringify({
             name: payload.name,
-            url: payload.url,
+            url: payload.url !== currentUrl ? payload.url : undefined,
             priority: payload.priority,
             enabled: payload.enabled,
             config,

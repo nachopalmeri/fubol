@@ -1,4 +1,9 @@
 import { json, readJson, requireAdmin, route } from "@/lib/api";
+import {
+  isOpenAdminSession,
+  maskLiveSourceConfig,
+  maskLiveSourceForResponse,
+} from "@/lib/admin-redaction";
 import { enableAllLiveSources, listLiveSources, upsertLiveSource } from "@/lib/live/sources";
 import type { LiveSourceConfig, LiveSourceKind } from "@/lib/live/types";
 
@@ -8,22 +13,18 @@ export const dynamic = "force-dynamic";
 const KINDS: LiveSourceKind[] = ["hls", "m3u", "xtream", "addon"];
 
 export function maskConfig(config: LiveSourceConfig): LiveSourceConfig {
-  const masked = { ...config } as LiveSourceConfig & { password?: string };
-  if (masked.password) masked.password = "__SET__";
-  return masked;
+  return maskLiveSourceConfig(config);
 }
 
 export const GET = route("admin_sources", async () => {
-  await requireAdmin();
-  const sources = (await listLiveSources(true)).map((source) => ({
-    ...source,
-    config: maskConfig(source.config),
-  }));
+  const session = await requireAdmin();
+  const open = isOpenAdminSession(session);
+  const sources = (await listLiveSources(true)).map((source) => maskLiveSourceForResponse(source, open));
   return json({ sources });
 });
 
 export const POST = route("admin_sources_upsert", async (request) => {
-  await requireAdmin();
+  const session = await requireAdmin();
   const body = await readJson<{
     id?: string;
     kind?: LiveSourceKind;
@@ -59,7 +60,7 @@ export const POST = route("admin_sources_upsert", async (request) => {
     enabled: body.enabled,
     priority: body.priority,
   });
-  return json({ source: { ...source, config: maskConfig(source.config) } });
+  return json({ source: maskLiveSourceForResponse(source, isOpenAdminSession(session)) });
 });
 
 /** Bulk switch: `{ enabled: true }` turns every source on without editing it. */
