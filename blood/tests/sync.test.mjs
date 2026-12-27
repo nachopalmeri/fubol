@@ -50,6 +50,20 @@ test('a track from another film is refused and nothing is stored',async()=>{
     assert.equal(answer.status,'low-confidence');assert.equal(answer.cached,false);
   }
 });
+test('a half right track is refused whole',async()=>{
+  const next=random(12);let at=truth.es[45].start;
+  const half=truth.es.map((c,i)=>{
+    if(i<45)return c;
+    const start=at,end=start+900+Math.round(next()*2500);at=end+200+Math.round(next()*3000);
+    return{start,end,text:c.text};
+  });
+  const answer=(await call('/api/subtitles/autosync',{id:'orbita',lang:'es',text:vtt(half)})).body;
+  assert.equal(answer.status,'low-confidence');
+});
+test('stored alignments stay on the server',async()=>{
+  const {prefs}=(await call('/api/view')).body;
+  assert.deepEqual(Object.keys(prefs).filter(k=>k.startsWith('align:')),[]);
+});
 test('a silent video never moves subtitles, and titles do not share tracks',async()=>{
   const answer=(await call('/api/subtitles/autosync',{id:'deriva',lang:'es'})).body;
   assert.notEqual(answer.status,'ok');

@@ -26,8 +26,11 @@ one has the wrong frame rate, on purpose. Both are corrected from the audio.
 
 - Loudness per 10 ms (voice band), then speech against cue intervals.
 - Tries the 23.976 / 24 / 25 fps pairs and allows shifts that change at cuts.
-- Applies a result only when most lines start where somebody starts talking.
-  Otherwise the track is left as it was and the manual buttons stay.
+- Applies a result only when, in every run of lines, most lines start where
+  somebody starts talking and no other shift comes within 20% of the chosen one
+  (right tracks lead by 61 to 78%, wrong ones by 1 to 2%). Otherwise the track
+  is left as it was and the manual buttons stay.
+- Alignment runs in a worker (about 0.7 s for 2,500 lines), at most four queued.
 - Cached by video file and track text. The manual nudge is added on top.
 
 ## Home
@@ -53,13 +56,16 @@ pairs (see `evidence/`):
 |---|---|---|---|
 | constant shift (1.8 to 47 s) | 47.3 s | 20 ms | 110 ms |
 | frame-rate drift | 19.2 s | 25 ms | 85 ms |
-| one or two scene cuts | 21 s | 30 ms | 12 to 45 s |
+| one or two scene cuts | 21 s | 30 ms | 12 to 37 s |
 | another film's track | refused | refused, 0 of 40 random tracks accepted | applied anyway |
 
 ## Limits
 
 - The audio is synthetic voices over quiet, noise or chords. Real films with
   music, overlapping voices and effects are **not measured**.
+- The thresholds were chosen on these fixtures. Real speech could be refused
+  more often than here, or need different values.
+- A few stray lines already wrong inside a good file stay as they are.
 - Loud noise (0 dB) is refused. ffsubsync still gets within 2.6 s there.
 - Embedded subtitle tracks and provider matching by file hash are not built.
 - A local file up to 300 MB is decoded in the page; its result is not cached.

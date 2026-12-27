@@ -25,11 +25,17 @@ export async function mount(core,prefs,api,msg){
     const next=cues.filter(c=>c.start<=now&&c.end>now).map(c=>c.text).join('\n');
     if(next!==active){$('#captions').textContent=next;active=next}
   }
+  // Which timings a manual shift was made against: the alignment of each shown track.
+  const basis=()=>shown().map(track=>{
+    const a=aligned[track];
+    return a?[a.num,a.den,...a.segments.flatMap(s=>[s.from,s.offset])].join('.'):'';
+  }).join('|').slice(0,600).replace(/^\|+$/,'');
   function adjust(ms,save=true){
     offset=Number(call('offset',{x:Math.round(ms)}));$('#offset').textContent=(offset>0?'+':'')+offset+' ms';paint();
     if(save&&!own&&!custom){
-      prefs['sync:'+key+':'+language+':0']={offsetMs:offset,lang:language};
-      api('/api/subtitles/sync',{...base,offsetMs:offset,lang:language}).catch(()=>msg('No se guardó el desfase.'));
+      const value={offsetMs:offset,lang:language,on:basis()};
+      prefs['sync:'+key+':'+language+':0']=value;
+      api('/api/subtitles/sync',{...base,...value}).catch(()=>msg('No se guardó el desfase.'));
     }
   }
   function renderTrack(){
@@ -37,7 +43,9 @@ export async function mount(core,prefs,api,msg){
     if(!custom){es=cuesFor('es');en=cuesFor('en')}
     cues=language==='off'?[]:custom?cuesFor('custom'):language==='dual'?[...es,...en].sort((a,b)=>a.start-b.start):language==='en'?en:es;
     active=null;
-    adjust(custom?0:prefs['sync:'+key+':'+language+':0']?.offsetMs||0,false);
+    const saved=prefs['sync:'+key+':'+language+':0'];
+    // A shift made on other timings would be wrong here, so it waits for them.
+    adjust(!custom&&saved&&(saved.on||'')===basis()?saved.offsetMs:0,false);
     const transcript=$('#transcript');transcript.replaceChildren();
     for(const cue of cues.slice(0,500)){
       const b=document.createElement('button');b.textContent=clock(cue.start/1000)+' · '+cue.text;
@@ -61,15 +69,20 @@ export async function mount(core,prefs,api,msg){
     if(file.size>300*1024*1024)throw Error('size');
     const [{aligner},wasm]=await Promise.all([import('./sync.mjs'),fetch('/fubol.wasm').then(r=>r.arrayBuffer())]);
     const align=await aligner(wasm);
+    if($('video').duration>3*3600)throw Error('long');
     const audio=await new OfflineAudioContext(1,1,16000).decodeAudioData(await file.arrayBuffer());
-    const channel=audio.getChannelData(0),pcm=new Int16Array(channel.length);
-    for(let i=0;i<channel.length;i++)pcm[i]=Math.max(-32768,Math.min(32767,channel[i]*32767));
+    // All channels mixed: in surround files the dialogue is not in the first one.
+    const channels=Array.from({length:audio.numberOfChannels},(_,n)=>audio.getChannelData(n)),pcm=new Int16Array(audio.length);
+    for(let i=0;i<pcm.length;i++){
+      let sum=0;for(const channel of channels)sum+=channel[i];
+      pcm[i]=Math.max(-32768,Math.min(32767,sum/channels.length*32767));
+    }
     return align.sync(align.levels(new Uint8Array(pcm.buffer)),text);
   }
   const describe=a=>{
-    const s=v=>(v>0?'+':'')+(-v/1000).toLocaleString('es-AR',{maximumFractionDigits:2})+' s';
+    const s=v=>(v>0?'+':'')+(v/1000).toLocaleString('es-AR',{maximumFractionDigits:2})+' s';
     const speed=a.num===a.den?'':', velocidad corregida';
-    return a.segments.length>1?a.segments.length+' tramos corregidos'+speed:'corrección de '+s(-a.segments[0].offset)+speed;
+    return a.segments.length>1?a.segments.length+' tramos corregidos'+speed:'corrección de '+s(a.segments[0].offset)+speed;
   };
   // Never replaces timing unless the aligner is confident about the whole track.
   async function autosync(asked){

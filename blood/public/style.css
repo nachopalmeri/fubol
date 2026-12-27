@@ -30,7 +30,7 @@ h3{margin:12px 0 4px}
 .crests b{display:grid;place-items:center;width:47%;aspect-ratio:.84;clip-path:polygon(50% 0,98% 15%,89% 74%,50% 100%,11% 74%,2% 15%);background:linear-gradient(140deg,#d8f2ff 30%,#2d77bd 30% 68%,#d8f2ff 68%);color:white;text-shadow:2px 3px #103961;font:italic 900 clamp(44px,7vw,120px) Georgia;transform:rotate(-9deg)}
 .crests b+b{transform:rotate(10deg);background:repeating-linear-gradient(90deg,#ffba67 0 18%,#ba572c 18% 33%)}
 .row{position:relative}
-.shelf{display:grid;grid-auto-flow:column;grid-auto-columns:clamp(140px,15vw,196px);gap:18px;overflow-x:auto;scroll-snap-type:x proximity;padding:6px;margin:-6px;scrollbar-width:none}
+.shelf{display:grid;grid-auto-flow:column;grid-auto-columns:clamp(140px,15vw,196px);gap:18px;overflow-x:auto;scroll-snap-type:x proximity;scroll-padding:0 6px;padding:6px;margin:-6px;scrollbar-width:none}
 article{position:relative;min-width:0;scroll-snap-align:start}
 article a{display:block}
 .poster{width:100%;aspect-ratio:2/3;display:block;border-radius:10px;border:3px solid transparent;transition:transform .15s,border-color .15s}
@@ -38,7 +38,8 @@ article a:hover .poster,article a:focus-visible .poster{border-color:#ffbc67;tra
 article a:focus-visible{outline:none}
 article h3{font-size:1.02rem;letter-spacing:0;margin:10px 0 2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 article small{display:block;line-height:1.35}
-.more{position:absolute;right:-6px;top:30%;font-size:1.5rem;border-radius:50%;width:46px;padding:0}
+.more.back{left:-6px;right:auto}
+.more{position:absolute;right:-6px;z-index:1;top:30%;font-size:1.5rem;border-radius:50%;width:46px;padding:0}
 .icon{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linejoin:round;stroke-linecap:round}
 nav a{display:flex;align-items:center;gap:7px}
 @media(min-width:1000px){

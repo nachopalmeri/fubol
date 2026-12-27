@@ -24,7 +24,7 @@ function measure(name,loud,truth,text,extra={}){
   const before=parse(text),t=performance.now(),answer=blood.sync(loud,text),ms=performance.now()-t;
   const applied=answer.status==='ok';
   const after=applied?retimed(text,answer):before;
-  rows.push({name,status:answer.status,ms:Math.round(ms),quality:answer.quality,matched:answer.matched,onbeat:answer.onbeat,segments:answer.segments.length,ratio:answer.num+'/'+answer.den,before:error(before,truth),after:error(after,truth),...extra});
+  rows.push({name,status:answer.status,ms:Math.round(ms),quality:answer.quality,matched:answer.matched,onbeat:answer.onbeat,margin:answer.margin,segments:answer.segments.length,ratio:answer.num+'/'+answer.den,before:error(before,truth),after:error(after,truth),...extra});
 }
 for(const [film,{pcm,cues}] of Object.entries(films)){
   const loud=blood.levels(pcm);
@@ -53,9 +53,16 @@ for(let seed=1;seed<=TRIALS;seed++){
   if(blood.sync(loud,vtt(wrong)).status==='ok')accepted++;
 }
 console.log(`wrong tracks accepted: ${accepted}/${TRIALS}`);
+// Stray lines already wrong in the file: the rest must stay where it was.
+for(const run of [3,6,10]){
+  const broken=truth.map((c,i)=>i>=40&&i<40+run?{...c,start:c.start+40000,end:c.end+40000}:c);
+  const answer=blood.sync(loud,vtt(broken));
+  const off=answer.status==='ok'?error(retimed(vtt(broken),answer),truth):null;
+  rows.push({name:`partly wrong · ${run} lines`,status:answer.status,ms:0,quality:answer.quality,matched:answer.matched,onbeat:answer.onbeat,margin:answer.margin,segments:answer.segments.length,ratio:answer.num+'/'+answer.den,before:error(broken,truth),after:off??error(broken,truth),worst:off?Math.max(...retimed(vtt(broken),answer).map((c,i)=>Math.abs(c.start-truth[i].start))):null});
+}
 // Track to track: a trusted English track fixes the Spanish one without audio.
 for(const kind of ['late','drift25','cut'])measure(`reference track en → es · ${kind}`,levelsFromCues(display(cues,'en',6)),truth,vtt(damage[kind](truth)));
 
-console.table(rows.map(r=>({case:r.name,status:r.status,ratio:r.ratio,seg:r.segments,q:r.quality,hit:r.matched,beat:r.onbeat,'before p50/p95':r.before.startP50+'/'+r.before.startP95,'start p50/p95':r.after.startP50+'/'+r.after.startP95,'end p50/p95':r.after.endP50+'/'+r.after.endP95,ms:r.ms})));
+console.table(rows.map(r=>({case:r.name,status:r.status,ratio:r.ratio,seg:r.segments,q:r.quality,hit:r.matched,beat:r.onbeat,lead:r.margin,'before p50/p95':r.before.startP50+'/'+r.before.startP95,'start p50/p95':r.after.startP50+'/'+r.after.startP95,'end p50/p95':r.after.endP50+'/'+r.after.endP95,ms:r.ms})));
 mkdirSync(join(root,'evidence'),{recursive:true});
 writeFileSync(join(root,'evidence/sync.json'),JSON.stringify({node:process.version,lines:cues.length,seconds:Math.round(pcm.length/32000),wrongTracks:{accepted,trials:TRIALS},rows},null,1)+'\n');

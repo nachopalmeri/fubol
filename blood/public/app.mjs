@@ -12,12 +12,13 @@ function rows(){
   const fit=()=>{
     for(const row of list){
       const shelf=row.querySelector('.shelf');
-      row.querySelector('.more').hidden=shelf.scrollLeft+shelf.clientWidth>=shelf.scrollWidth-4;
+      row.querySelector('.more:not(.back)').hidden=shelf.scrollLeft+shelf.clientWidth>=shelf.scrollWidth-4;
+      row.querySelector('.back').hidden=shelf.scrollLeft<=4;
     }
   };
   for(const row of list){
     const shelf=row.querySelector('.shelf');
-    row.querySelector('.more').onclick=()=>shelf.scrollBy({left:shelf.clientWidth*.8,behavior:'smooth'});
+    for(const button of row.querySelectorAll('.more'))button.onclick=()=>shelf.scrollBy({left:shelf.clientWidth*(button.matches('.back')?-.8:.8),behavior:'smooth'});
     shelf.onscroll=fit;
   }
   addEventListener('resize',fit);fit();

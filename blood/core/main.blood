@@ -71,7 +71,7 @@ priv struct Cue {
 priv fn read_cues(data: str) -> Vec<Cue> {
     let cues: Vec<Cue> = []
     if data.len() > 196608 { return cues }
-    if data.contains("[Events]") { return ass_cues(data) }
+    if data.contains("[Events]") && data.contains("\nDialogue:") { return ass_cues(data) }
     let blocks = data.replace("\r", "").split("\n\n")
     for block in blocks {
         let lines = block.trim().split("\n")
@@ -297,7 +297,7 @@ priv fn shelf(r: Request, kind: str, heading: str) -> str {
         if kind == "all" { return "<p role='status'>No encontramos títulos. Probá con otro nombre.</p>" }
         return ""
     }
-    "<section><h2>$heading</h2><div class='row'><div class='shelf'>$list</div><button class='more' hidden aria-label='Ver más · $heading'>›</button></div></section>"
+    "<section><h2>$heading</h2><div class='row'><button class='more back' hidden aria-label='Volver · $heading'>‹</button><div class='shelf'>$list</div><button class='more' hidden aria-label='Ver más · $heading'>›</button></div></section>"
 }
 
 priv fn live_panel(r: Request) -> str {
@@ -433,12 +433,33 @@ priv fn ass_cues(data: str) -> Vec<Cue> {
         let a = stamp(fields[1])
         let b = stamp(fields[2])
         if a < 0 || b <= a { continue }
-        let words = std.text.join(fields.slice(9, fields.len()), ",").replace("\\N", "\n")
-        if words.len() > 1000 { continue }
+        let words = plain(std.text.join(fields.slice(9, fields.len()), ",").replace("\\N", "\n"))
+        if words.len() > 1000 || words.is_empty() { continue }
         out.push(Cue { start: a, end: b, text: move words })
         if out.len() >= 3000 { break }
     }
+    // ASS events come in authoring order; alignment needs playback order.
+    out.sort_by { (a: Cue, b: Cue) -> Ordering => a.start.cmp(b.start) }
     out
+}
+
+// Drops ASS override blocks such as {\an8}.
+priv fn plain(text: str) -> str {
+    let parts = text.split("{")
+    let out: str = parts[0].clone()
+    for i in 1..parts.len() {
+        let rest = parts[i].split("}")
+        if rest.len() > 1 { out.push(std.text.join(rest.slice(1, rest.len()), "}")) }
+    }
+    out
+}
+
+test "ass events are ordered and stripped" {
+    let cues = read_cues("[Events]\nDialogue: 0,0:00:05.00,0:00:06.00,D,,0,0,0,,{\\an8}Dos\nDialogue: 0,0:00:01.00,0:00:02.00,D,,0,0,0,,Uno")
+    assert cues.len() == 2
+    assert cues[0].text == "Uno"
+    assert cues[1].text == "Dos"
+    assert read_cues("1\n00:00:01,000 --> 00:00:02,000\n[Events]").len() == 1
 }
 
 priv fn tap(now: i64, start: i64) -> i64 {

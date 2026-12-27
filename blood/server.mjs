@@ -1,11 +1,13 @@
 import http from 'node:http';
 import {randomBytes,createHash} from 'node:crypto';
 import {spawn} from 'node:child_process';
+import {Worker} from 'node:worker_threads';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync,existsSync,createReadStream,statSync,mkdirSync} from 'node:fs';
 import {join,resolve} from 'node:path';
 import {connect} from './public/bridge.mjs';
 import {aligner} from './public/sync.mjs';
+const MAX_QUEUE=4,MAX_STORED=40;
 const root=import.meta.dirname, pub=join(root,'public'), runtime=join(root,'.runtime');
 const opaque=()=>randomBytes(18).toString('base64url');
 function reject(status){throw Object.assign(Error('request'),{status})}
@@ -35,6 +37,27 @@ function loudness(path,align){
       try{flush(Buffer.concat(held));ok(new Uint8Array(Buffer.concat(parts)))}catch(err){no(err)}
     });
   });
+}
+function alignWorker(wasm){
+  const waiting=new Map();let worker,next=0;
+  function boot(){
+    worker=new Worker(new URL('./align-worker.mjs',import.meta.url),{workerData:wasm});
+    worker.unref();
+    worker.on('message',({id,answer,failed})=>{
+      const job=waiting.get(id);waiting.delete(id);
+      if(failed)job?.no(Error('align'));else job?.ok(answer);
+    });
+    worker.on('error',()=>{});
+    worker.on('exit',()=>{worker=undefined;for(const job of waiting.values())job.no(Error('align'));waiting.clear()});
+  }
+  return{
+    sync(loud,track){
+      if(waiting.size>=MAX_QUEUE)reject(429);
+      if(!worker)boot();
+      return new Promise((ok,no)=>{const id=next++;waiting.set(id,{ok,no});worker.postMessage({id,loud,track})});
+    },
+    close:()=>worker?.terminate(),
+  };
 }
 export function shared(clock=Date.now){
   const cache=new Map(),pending=new Map();
@@ -75,6 +98,7 @@ function file(req,res,path){
 export async function start({port=3001,memory=false,admin=false,hls,delay=15,fail=()=>false}={}){
   const wasm=readFileSync(join(pub,'fubol.wasm'));
   const [core,align]=await Promise.all([connect(wasm),aligner(wasm)]);
+  const jobs=alignWorker(wasm);
   mkdirSync(runtime,{recursive:true});
   const db=new DatabaseSync(memory?':memory:':join(runtime,'local.sqlite'));
   db.exec('CREATE TABLE IF NOT EXISTS prefs (viewer TEXT, key TEXT, value TEXT, PRIMARY KEY(viewer,key))');
@@ -90,6 +114,7 @@ export async function start({port=3001,memory=false,admin=false,hls,delay=15,fai
   });
   const vod=(limit=12)=>provider('catalog',300000,()=>JSON.parse(core('catalog',{scope:'vod'})).slice(0,limit),limit);
   const clear=db.prepare('DELETE FROM prefs WHERE viewer=? AND key=?');
+  const trim=db.prepare("DELETE FROM prefs WHERE viewer=?1 AND key LIKE 'align:%' AND rowid NOT IN (SELECT rowid FROM prefs WHERE viewer=?1 AND key LIKE 'align:%' ORDER BY rowid DESC LIMIT ?2)");
   const server=http.createServer(async(req,res)=>{
     const host=req.headers.host;
     const portNow=server.address().port;
@@ -145,7 +170,8 @@ export async function start({port=3001,memory=false,admin=false,hls,delay=15,fai
       const prefs=()=>Object.fromEntries(list.all(viewer).map(({key,value})=>[key,JSON.parse(value)]));
       const catalog=(kind='',id='',query='')=>JSON.parse(core('catalog',{id,text:kind,query,scope,ready}));
       const item=id=>{if(typeof id!=='string'||!id)reject(400);const hit=catalog('',id)[0];if(!hit)reject(404);return hit};
-      if(get&&p==='/api/view')return json({role,scope,ready,prefs:prefs()});
+      // Stored alignments are only read by the server; pages do not carry them.
+      if(get&&p==='/api/view')return json({role,scope,ready,prefs:Object.fromEntries(Object.entries(prefs()).filter(([k])=>!k.startsWith('align:')))});
       if(p.startsWith('/api/admin/')){
         if(role!=='admin')reject(403);
         if(p==='/api/admin/health'&&get)return json({ok:true,stats,ready});
@@ -223,8 +249,8 @@ export async function start({port=3001,memory=false,admin=false,hls,delay=15,fai
         const stored=prefs()[key];
         if(stored)return json({...stored,cached:true});
         const loud=await cached('loud:'+edition,3600000,async()=>{stats.decode++;return loudness(path,align)});
-        const answer=align.sync(loud,track);
-        if(answer.status==='ok')put.run(viewer,key,JSON.stringify(answer));
+        const answer=await jobs.sync(loud,track);
+        if(answer.status==='ok'){put.run(viewer,key,JSON.stringify(answer));trim.run(viewer,MAX_STORED)}
         return json({...answer,cached:false});
       }
       if(get&&p.startsWith('/media/')){
@@ -256,7 +282,8 @@ export async function start({port=3001,memory=false,admin=false,hls,delay=15,fai
           k='progress:'+key;
         }else if(p==='/api/subtitles/sync'){
           if(!Number.isSafeInteger(data.offsetMs)||Math.abs(data.offsetMs)>600000||!['es','en','dual','off'].includes(data.lang))reject(400);
-          value={offsetMs:Number(core('offset',{x:data.offsetMs})),lang:data.lang};k='sync:'+key+':'+data.lang+':'+(data.copy===1?1:0);
+          if(data.on!==undefined&&(typeof data.on!=='string'||data.on.length>600))reject(400);
+          value={offsetMs:Number(core('offset',{x:data.offsetMs})),lang:data.lang,on:data.on||''};k='sync:'+key+':'+data.lang+':'+(data.copy===1?1:0);
         }else{if(typeof data.saved!=='boolean')reject(400);value=data.saved;k='fav:'+show.id}
         if(k.startsWith('progress:')&&!value.position)clear.run(viewer,k);
         else put.run(viewer,k,JSON.stringify(value));
@@ -268,7 +295,7 @@ export async function start({port=3001,memory=false,admin=false,hls,delay=15,fai
       else res.destroy();
     }
   });
-  server.on('close',()=>db.close());
+  server.on('close',()=>{jobs.close();db.close()});
   await new Promise((ok,no)=>server.once('error',no).listen(port,'127.0.0.1',ok));
   return {server,stats,core,origin:'http://127.0.0.1:'+server.address().port};
 }

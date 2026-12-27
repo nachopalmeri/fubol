@@ -46,6 +46,14 @@ try{
   await page.locator('.shelf').first().evaluate(el=>el.scrollTo(0,0));
   assert.ok(await page.locator('.shelf').first().evaluate(el=>el.scrollWidth>el.clientWidth),'row should scroll on a phone');
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'home overflows at 390 px');
+  // A row can be scrolled both ways with a mouse.
+  await page.setViewportSize({width:1000,height:900});
+  await page.locator('.row').first().evaluate(el=>{el.style.maxWidth='320px';dispatchEvent(new Event('resize'))});
+  await page.waitForSelector('.more:not(.back)',{state:'visible'});
+  await page.click('.more:not(.back)');
+  await page.waitForSelector('.more.back',{state:'visible'});
+  await page.click('.more.back');
+  await page.waitForFunction(()=>document.querySelector('.shelf').scrollLeft<=4);
   await page.setViewportSize({width:1440,height:900});
   const began=Date.now();
   await page.goto(app.origin+'/movie/orbita');

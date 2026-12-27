@@ -10,10 +10,11 @@
   {
    "name": "film-en audio · es · none",
    "status": "ok",
-   "ms": 294,
+   "ms": 52,
    "quality": 79,
    "matched": 97,
    "onbeat": 100,
+   "margin": 72,
    "segments": 1,
    "ratio": "1/1",
    "before": {
@@ -32,10 +33,11 @@
   {
    "name": "film-en audio · es · late",
    "status": "ok",
-   "ms": 177,
+   "ms": 48,
    "quality": 79,
    "matched": 97,
    "onbeat": 100,
+   "margin": 72,
    "segments": 1,
    "ratio": "1/1",
    "before": {
@@ -54,10 +56,11 @@
   {
    "name": "film-en audio · es · early",
    "status": "ok",
-   "ms": 182,
+   "ms": 53,
    "quality": 79,
    "matched": 97,
    "onbeat": 100,
+   "margin": 72,
    "segments": 1,
    "ratio": "1/1",
    "before": {
@@ -76,10 +79,11 @@
   {
    "name": "film-en audio · es · far",
    "status": "ok",
-   "ms": 66,
+   "ms": 47,
    "quality": 79,
    "matched": 97,
    "onbeat": 100,
+   "margin": 72,
    "segments": 1,
    "ratio": "1/1",
    "before": {
@@ -98,10 +102,11 @@
   {
    "name": "film-en audio · es · drift25",
    "status": "ok",
-   "ms": 97,
+   "ms": 52,
    "quality": 79,
    "matched": 97,
    "onbeat": 100,
+   "margin": 72,
    "segments": 1,
    "ratio": "25000/23976",
    "before": {
@@ -120,10 +125,11 @@
   {
    "name": "film-en audio · es · drift24",
    "status": "ok",
-   "ms": 72,
+   "ms": 69,
    "quality": 79,
    "matched": 97,
    "onbeat": 100,
+   "margin": 72,
    "segments": 1,
    "ratio": "24000/25000",
    "before": {
@@ -142,10 +148,11 @@
   {
    "name": "film-en audio · es · cut",
    "status": "ok",
-   "ms": 55,
+   "ms": 53,
    "quality": 79,
    "matched": 97,
    "onbeat": 100,
+   "margin": 66,
    "segments": 2,
    "ratio": "1/1",
    "before": {
@@ -164,10 +171,11 @@
   {
    "name": "film-en audio · es · twocuts",
    "status": "ok",
-   "ms": 48,
+   "ms": 53,
    "quality": 79,
    "matched": 97,
    "onbeat": 100,
+   "margin": 63,
    "segments": 3,
    "ratio": "1/1",
    "before": {
@@ -186,10 +194,11 @@
   {
    "name": "film-en audio · en · none",
    "status": "ok",
-   "ms": 50,
+   "ms": 70,
    "quality": 78,
    "matched": 94,
    "onbeat": 100,
+   "margin": 72,
    "segments": 1,
    "ratio": "1/1",
    "before": {
@@ -208,10 +217,11 @@
   {
    "name": "film-en audio · en · late",
    "status": "ok",
-   "ms": 42,
+   "ms": 63,
    "quality": 78,
    "matched": 94,
    "onbeat": 100,
+   "margin": 72,
    "segments": 1,
    "ratio": "1/1",
    "before": {
@@ -230,10 +240,11 @@
   {
    "name": "film-en audio · en · early",
    "status": "ok",
-   "ms": 31,
+   "ms": 50,
    "quality": 78,
    "matched": 94,
    "onbeat": 100,
+   "margin": 72,
    "segments": 1,
    "ratio": "1/1",
    "before": {
@@ -252,10 +263,11 @@
   {
    "name": "film-en audio · en · far",
    "status": "ok",
-   "ms": 31,
+   "ms": 46,
    "quality": 78,
    "matched": 94,
    "onbeat": 100,
+   "margin": 72,
    "segments": 1,
    "ratio": "1/1",
    "before": {
@@ -274,10 +286,11 @@
   {
    "name": "film-en audio · en · drift25",
    "status": "ok",
-   "ms": 38,
+   "ms": 48,
    "quality": 78,
    "matched": 95,
    "onbeat": 100,
+   "margin": 72,
    "segments": 1,
    "ratio": "25000/23976",
    "before": {
@@ -296,10 +309,11 @@
   {
    "name": "film-en audio · en · drift24",
    "status": "ok",
-   "ms": 35,
+   "ms": 48,
    "quality": 78,
    "matched": 95,
    "onbeat": 100,
+   "margin": 72,
    "segments": 1,
    "ratio": "24000/25000",
    "before": {
@@ -318,10 +332,11 @@
   {
    "name": "film-en audio · en · cut",
    "status": "ok",
-   "ms": 40,
+   "ms": 49,
    "quality": 78,
    "matched": 94,
    "onbeat": 100,
+   "margin": 67,
    "segments": 2,
    "ratio": "1/1",
    "before": {
@@ -340,10 +355,11 @@
   {
    "name": "film-en audio · en · twocuts",
    "status": "ok",
-   "ms": 62,
+   "ms": 47,
    "quality": 78,
    "matched": 94,
    "onbeat": 100,
+   "margin": 62,
    "segments": 3,
    "ratio": "1/1",
    "before": {
@@ -362,10 +378,11 @@
   {
    "name": "film-es audio · es · none",
    "status": "ok",
-   "ms": 52,
+   "ms": 48,
    "quality": 80,
    "matched": 92,
    "onbeat": 100,
+   "margin": 78,
    "segments": 1,
    "ratio": "1/1",
    "before": {
@@ -384,10 +401,11 @@
   {
    "name": "film-es audio · es · late",
    "status": "ok",
-   "ms": 37,
+   "ms": 43,
    "quality": 80,
    "matched": 92,
    "onbeat": 100,
+   "margin": 78,
    "segments": 1,
    "ratio": "1/1",
    "before": {
@@ -406,10 +424,11 @@
   {
    "name": "film-es audio · es · early",
    "status": "ok",
-   "ms": 40,
+   "ms": 43,
    "quality": 80,
    "matched": 92,
    "onbeat": 100,
+   "margin": 78,
    "segments": 1,
    "ratio": "1/1",
    "before": {
@@ -428,10 +447,11 @@
   {
    "name": "film-es audio · es · far",
    "status": "ok",
-   "ms": 36,
+   "ms": 41,
    "quality": 80,
    "matched": 92,
    "onbeat": 100,
+   "margin": 78,
    "segments": 1,
    "ratio": "1/1",
    "before": {
@@ -450,10 +470,11 @@
   {
    "name": "film-es audio · es · drift25",
    "status": "ok",
-   "ms": 36,
+   "ms": 47,
    "quality": 80,
    "matched": 92,
    "onbeat": 100,
+   "margin": 78,
    "segments": 1,
    "ratio": "25000/23976",
    "before": {
@@ -472,10 +493,11 @@
   {
    "name": "film-es audio · es · drift24",
    "status": "ok",
-   "ms": 56,
+   "ms": 47,
    "quality": 80,
    "matched": 92,
    "onbeat": 100,
+   "margin": 78,
    "segments": 1,
    "ratio": "24000/25000",
    "before": {
@@ -494,10 +516,11 @@
   {
    "name": "film-es audio · es · cut",
    "status": "ok",
-   "ms": 58,
+   "ms": 40,
    "quality": 80,
    "matched": 93,
    "onbeat": 100,
+   "margin": 72,
    "segments": 2,
    "ratio": "1/1",
    "before": {
@@ -516,10 +539,11 @@
   {
    "name": "film-es audio · es · twocuts",
    "status": "ok",
-   "ms": 74,
+   "ms": 47,
    "quality": 80,
    "matched": 93,
    "onbeat": 100,
+   "margin": 61,
    "segments": 3,
    "ratio": "1/1",
    "before": {
@@ -538,10 +562,11 @@
   {
    "name": "film-es audio · en · none",
    "status": "ok",
-   "ms": 70,
+   "ms": 46,
    "quality": 79,
    "matched": 97,
    "onbeat": 100,
+   "margin": 78,
    "segments": 1,
    "ratio": "1/1",
    "before": {
@@ -560,10 +585,11 @@
   {
    "name": "film-es audio · en · late",
    "status": "ok",
-   "ms": 85,
+   "ms": 44,
    "quality": 79,
    "matched": 97,
    "onbeat": 100,
+   "margin": 78,
    "segments": 1,
    "ratio": "1/1",
    "before": {
@@ -582,10 +608,11 @@
   {
    "name": "film-es audio · en · early",
    "status": "ok",
-   "ms": 66,
+   "ms": 42,
    "quality": 79,
    "matched": 97,
    "onbeat": 100,
+   "margin": 78,
    "segments": 1,
    "ratio": "1/1",
    "before": {
@@ -604,10 +631,11 @@
   {
    "name": "film-es audio · en · far",
    "status": "ok",
-   "ms": 42,
+   "ms": 40,
    "quality": 79,
    "matched": 97,
    "onbeat": 100,
+   "margin": 78,
    "segments": 1,
    "ratio": "1/1",
    "before": {
@@ -626,10 +654,11 @@
   {
    "name": "film-es audio · en · drift25",
    "status": "ok",
-   "ms": 39,
+   "ms": 45,
    "quality": 79,
    "matched": 96,
    "onbeat": 100,
+   "margin": 78,
    "segments": 1,
    "ratio": "25000/23976",
    "before": {
@@ -648,10 +677,11 @@
   {
    "name": "film-es audio · en · drift24",
    "status": "ok",
-   "ms": 34,
+   "ms": 41,
    "quality": 79,
    "matched": 97,
    "onbeat": 100,
+   "margin": 78,
    "segments": 1,
    "ratio": "24000/25000",
    "before": {
@@ -670,10 +700,11 @@
   {
    "name": "film-es audio · en · cut",
    "status": "ok",
-   "ms": 42,
+   "ms": 44,
    "quality": 79,
    "matched": 96,
    "onbeat": 100,
+   "margin": 75,
    "segments": 2,
    "ratio": "1/1",
    "before": {
@@ -692,10 +723,11 @@
   {
    "name": "film-es audio · en · twocuts",
    "status": "ok",
-   "ms": 39,
+   "ms": 38,
    "quality": 79,
    "matched": 96,
    "onbeat": 100,
+   "margin": 64,
    "segments": 3,
    "ratio": "1/1",
    "before": {
@@ -714,10 +746,11 @@
   {
    "name": "noise 20 dB · es · late",
    "status": "ok",
-   "ms": 39,
+   "ms": 49,
    "quality": 73,
    "matched": 87,
    "onbeat": 100,
+   "margin": 70,
    "segments": 1,
    "ratio": "1/1",
    "before": {
@@ -736,10 +769,11 @@
   {
    "name": "noise 10 dB · es · late",
    "status": "ok",
-   "ms": 29,
+   "ms": 47,
    "quality": 70,
    "matched": 87,
    "onbeat": 100,
+   "margin": 70,
    "segments": 1,
    "ratio": "1/1",
    "before": {
@@ -762,6 +796,7 @@
    "quality": 0,
    "matched": 0,
    "onbeat": 0,
+   "margin": 0,
    "segments": 0,
    "ratio": "1/1",
    "before": {
@@ -780,10 +815,11 @@
   {
    "name": "music 20 dB · es · late",
    "status": "ok",
-   "ms": 47,
+   "ms": 34,
    "quality": 75,
    "matched": 90,
    "onbeat": 100,
+   "margin": 71,
    "segments": 1,
    "ratio": "1/1",
    "before": {
@@ -802,10 +838,11 @@
   {
    "name": "music 10 dB · es · late",
    "status": "ok",
-   "ms": 58,
+   "ms": 43,
    "quality": 73,
    "matched": 88,
    "onbeat": 100,
+   "margin": 70,
    "segments": 1,
    "ratio": "1/1",
    "before": {
@@ -824,10 +861,11 @@
   {
    "name": "WRONG TITLE · es",
    "status": "low-confidence",
-   "ms": 42,
+   "ms": 45,
    "quality": 70,
    "matched": 90,
    "onbeat": 35,
+   "margin": 1,
    "segments": 8,
    "ratio": "1/1",
    "before": {
@@ -847,10 +885,11 @@
   {
    "name": "OTHER FILM AUDIO · en",
    "status": "low-confidence",
-   "ms": 60,
+   "ms": 42,
    "quality": 69,
    "matched": 92,
    "onbeat": 32,
+   "margin": 2,
    "segments": 10,
    "ratio": "25000/23976",
    "before": {
@@ -870,10 +909,11 @@
   {
    "name": "SILENT AUDIO · es",
    "status": "no-speech",
-   "ms": 0,
+   "ms": 1,
    "quality": 0,
    "matched": 0,
    "onbeat": 0,
+   "margin": 0,
    "segments": 0,
    "ratio": "1/1",
    "before": {
@@ -891,12 +931,85 @@
    "wrong": true
   },
   {
+   "name": "partly wrong · 3 lines",
+   "status": "ok",
+   "ms": 0,
+   "quality": 78,
+   "matched": 95,
+   "onbeat": 96,
+   "margin": 73,
+   "segments": 1,
+   "ratio": "1/1",
+   "before": {
+    "startP50": 0,
+    "startP95": 0,
+    "endP50": 0,
+    "endP95": 0
+   },
+   "after": {
+    "startP50": 20,
+    "startP95": 20,
+    "endP50": 20,
+    "endP95": 20
+   },
+   "worst": 39980
+  },
+  {
+   "name": "partly wrong · 6 lines",
+   "status": "ok",
+   "ms": 0,
+   "quality": 75,
+   "matched": 94,
+   "onbeat": 94,
+   "margin": 70,
+   "segments": 1,
+   "ratio": "1/1",
+   "before": {
+    "startP50": 0,
+    "startP95": 40000,
+    "endP50": 0,
+    "endP95": 40000
+   },
+   "after": {
+    "startP50": 20,
+    "startP95": 39980,
+    "endP50": 20,
+    "endP95": 39980
+   },
+   "worst": 39980
+  },
+  {
+   "name": "partly wrong · 10 lines",
+   "status": "ok",
+   "ms": 0,
+   "quality": 79,
+   "matched": 97,
+   "onbeat": 100,
+   "margin": 38,
+   "segments": 3,
+   "ratio": "1/1",
+   "before": {
+    "startP50": 0,
+    "startP95": 40000,
+    "endP50": 0,
+    "endP95": 40000
+   },
+   "after": {
+    "startP50": 20,
+    "startP95": 30,
+    "endP50": 20,
+    "endP95": 30
+   },
+   "worst": 30
+  },
+  {
    "name": "reference track en → es · late",
    "status": "ok",
-   "ms": 57,
+   "ms": 31,
    "quality": 87,
    "matched": 100,
    "onbeat": 85,
+   "margin": 73,
    "segments": 1,
    "ratio": "1/1",
    "before": {
@@ -915,10 +1028,11 @@
   {
    "name": "reference track en → es · drift25",
    "status": "ok",
-   "ms": 53,
+   "ms": 32,
    "quality": 87,
    "matched": 100,
    "onbeat": 85,
+   "margin": 73,
    "segments": 1,
    "ratio": "25000/23976",
    "before": {
@@ -937,10 +1051,11 @@
   {
    "name": "reference track en → es · cut",
    "status": "ok",
-   "ms": 60,
+   "ms": 30,
    "quality": 87,
    "matched": 100,
    "onbeat": 85,
+   "margin": 65,
    "segments": 2,
    "ratio": "1/1",
    "before": {
