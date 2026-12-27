@@ -293,3 +293,71 @@ describe("Finding 7: open-access addon diagnostics and mutations never leak embe
     expect(diagBody.addons.some((item) => item.url.includes(SYNTHETIC_ADDON_TOKEN) && item.configureUrl?.endsWith("/configure"))).toBe(true);
   });
 });
+
+describe("open access: tokens in any path position, and replacing by id", () => {
+  it("hides a single-segment or trailing-segment token, the Xtream user and the referer", async () => {
+    for (const url of [
+      `https://a.example.test/${SYNTHETIC_LIVE_TOKEN}`,
+      `https://a.example.test/playlist/${SYNTHETIC_LIVE_TOKEN}.m3u8`,
+    ]) {
+      await upsertLiveSource({ kind: "m3u", name: "Synthetic list", url, priority: 90, enabled: true, config: {} });
+    }
+    await upsertLiveSource({
+      kind: "xtream",
+      name: "Synthetic account",
+      url: "https://x.example.test",
+      priority: 91,
+      enabled: true,
+      config: {
+        username: "synth-account-name",
+        password: SYNTHETIC_XTREAM_PASS,
+        referer: `https://r.example.test/${SYNTHETIC_LIVE_TOKEN}`,
+      } as never,
+    });
+    process.env.FUBOL_OPEN_ACCESS = "1";
+
+    const text = await (await sourcesRoute.GET(new Request("http://localhost/api/admin/sources"), undefined)).text();
+    expect(text).not.toContain(SYNTHETIC_LIVE_TOKEN);
+    expect(text).not.toContain("synth-account-name");
+    expect(text).not.toContain(SYNTHETIC_XTREAM_PASS);
+  });
+
+  it("refuses to replace a source by id, and never stores the placeholder", async () => {
+    const created = await upsertLiveSource({
+      kind: "xtream",
+      name: "Synthetic keep",
+      url: "https://keep.example.test",
+      priority: 92,
+      enabled: true,
+      config: { username: "keep-user", password: SYNTHETIC_XTREAM_PASS, headers: { Authorization: SYNTHETIC_HEADER_SECRET } } as never,
+    });
+    const replace = () =>
+      sourcesRoute.POST(
+        new Request("http://localhost/api/admin/sources", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            id: created.id,
+            kind: "xtream",
+            name: "Synthetic keep",
+            url: "https://other.example.test",
+            config: { username: "__SET__", password: "__SET__", headers: { authorization: "__SET__" } },
+          }),
+        }),
+        undefined,
+      );
+
+    process.env.FUBOL_OPEN_ACCESS = "1";
+    expect((await replace()).status).toBe(403);
+    expect((await getLiveSource(created.id))!.url).toBe("https://keep.example.test");
+
+    delete process.env.FUBOL_OPEN_ACCESS;
+    setAdminCookie();
+    expect((await replace()).status).toBe(200);
+    const config = (await getLiveSource(created.id))!.config as Record<string, unknown>;
+    expect(config.username).toBe("keep-user");
+    expect(config.password).toBe(SYNTHETIC_XTREAM_PASS);
+    expect(JSON.stringify(config.headers)).toContain(SYNTHETIC_HEADER_SECRET);
+    expect(JSON.stringify(config)).not.toContain("__SET__");
+  });
+});

@@ -1,5 +1,6 @@
 import { json, readJson, requireAdmin, route } from "@/lib/api";
 import { getManifest, getStreams } from "@/lib/addons";
+import { isOpenAdminSession, redactUrlsInText } from "@/lib/admin-redaction";
 import { listAddonRows, updateAddon } from "@/lib/vod/store";
 
 export const runtime = "nodejs";
@@ -36,7 +37,7 @@ export const GET = route("admin_debrid_providers", async () => {
 });
 
 export const POST = route("admin_debrid", async (request) => {
-  await requireAdmin();
+  const session = await requireAdmin();
   const body = await readJson<{
     provider?: string;
     token?: string;
@@ -124,7 +125,8 @@ export const POST = route("admin_debrid", async (request) => {
     });
     for (const addon of targets) {
       await updateAddon(addon.id, { url: manifestUrl });
-      applied.push(addon.name);
+      // A stored name can be the credentialed URL itself.
+      applied.push(isOpenAdminSession(session) ? (redactUrlsInText(addon.name) ?? addon.name) : addon.name);
     }
   }
 

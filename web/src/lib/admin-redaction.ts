@@ -7,6 +7,8 @@ export const SECRET_SENTINEL = "__SET__";
 const SENSITIVE_HEADER =
   /^(authorization|proxy-authorization|cookie|set-cookie|x-api-key|api-key|x-auth-token|x-access-token|x-token|token)$/i;
 
+const PUBLIC_FILENAME = /^(manifest\.json|player_api\.php|get\.php|xmltv\.php)$/i;
+
 const URL_IN_TEXT = /https?:\/\/[^\s"'<>)]+/gi;
 
 export function isOpenAdminSession(session: Session): boolean {
@@ -16,14 +18,17 @@ export function isOpenAdminSession(session: Session): boolean {
 /**
  * Manifest/source URLs can carry account tokens in their path, query, or
  * userinfo. With the open panel enabled, hide everything except the origin and
- * trailing filename segment.
+ * a trailing filename that is known not to be a secret: the last path segment
+ * is often the token itself.
  */
 export function maskUrlToken(raw: string): string {
   try {
     const url = new URL(raw);
     const parts = url.pathname.split("/").filter(Boolean);
-    const hidden = parts.length > 1 ? "/\u2026" : "";
-    return `${url.origin}${hidden}/${parts.at(-1) ?? ""}`;
+    const last = parts.at(-1);
+    if (!last) return `${url.origin}/`;
+    if (!PUBLIC_FILENAME.test(last)) return `${url.origin}/\u2026`;
+    return `${url.origin}${parts.length > 1 ? "/\u2026" : ""}/${last}`;
   } catch {
     return "\u2026";
   }
@@ -49,11 +54,13 @@ function restoreHeaders(
 ): Record<string, string> {
   const merged: Record<string, string> = {};
   for (const [key, value] of Object.entries(incoming)) {
-    if (value === SECRET_SENTINEL && existing && typeof existing[key] === "string") {
-      merged[key] = existing[key];
-    } else {
+    if (value !== SECRET_SENTINEL) {
       merged[key] = value;
+      continue;
     }
+    // Header names are case-insensitive; the placeholder itself is never stored.
+    const stored = Object.entries(existing ?? {}).find(([name]) => name.toLowerCase() === key.toLowerCase());
+    if (stored) merged[key] = stored[1];
   }
   return merged;
 }
@@ -68,9 +75,12 @@ function maskChannels(channels: DirectChannel[] | undefined, maskUrls: boolean):
 }
 
 export function maskLiveSourceConfig(config: LiveSourceConfig, options: { maskUrls?: boolean } = {}): LiveSourceConfig {
-  const raw = config as LiveSourceConfig & { password?: string };
-  const masked: LiveSourceConfig & { password?: string } = { ...raw };
+  const raw = config as LiveSourceConfig & { username?: string; password?: string };
+  const masked: LiveSourceConfig & { username?: string; password?: string } = { ...raw };
   if (masked.password) masked.password = SECRET_SENTINEL;
+  // Under open access the account name and referer are account data too.
+  if (options.maskUrls && masked.username) masked.username = SECRET_SENTINEL;
+  if (options.maskUrls && masked.referer) masked.referer = maskUrlToken(masked.referer);
   if (masked.headers) masked.headers = maskHeaders(masked.headers);
   if (masked.channels) masked.channels = maskChannels(masked.channels, Boolean(options.maskUrls));
   return masked;
@@ -107,6 +117,13 @@ export function mergeLiveSourceConfig(
     else delete merged.password;
   }
 
+  const stored = existing as { username?: string };
+  const next = merged as { username?: string };
+  if (next.username === SECRET_SENTINEL) {
+    if (stored.username) next.username = stored.username;
+    else delete next.username;
+  }
+
   // Restore any masked sensitive headers sent back as "__SET__".
   if (incomingFull.headers) {
     merged.headers = restoreHeaders(incomingFull.headers, existingFull.headers);
@@ -137,7 +154,7 @@ export function maskAddonForResponse<T extends { url: string; name: string }>(ad
   return {
     ...addon,
     url: maskedUrl,
-    name: addon.name === addon.url ? maskedUrl : addon.name,
+    name: redactUrlsInText(addon.name) ?? addon.name,
   };
 }
 
@@ -147,7 +164,7 @@ export function maskAddonDiagnosticForResponse(diag: AddonDiagnostic, open: bool
   return {
     ...diag,
     url: maskedUrl,
-    name: diag.name === diag.url ? maskedUrl : diag.name,
+    name: redactUrlsInText(diag.name) ?? diag.name,
     // configureUrl carries the personal manifest's path token; omit under open access.
     configureUrl: null,
     ...(diag.error ? { error: redactUrlsInText(diag.error) } : {}),

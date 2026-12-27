@@ -28,7 +28,7 @@ export const PATCH = route<{ params: Promise<{ id: string }> }>(
 
     // Under open access, source URLs are masked in GET so saving a URL back
     // would overwrite the real credentialed URL; URL edits wait for a password.
-    if (open && body.url !== undefined) {
+    if (open && (body.url !== undefined || body.config?.channels !== undefined)) {
       return json({ error: "Cambiar la URL de una fuente necesita entrar con contraseña." }, { status: 403 });
     }
 
