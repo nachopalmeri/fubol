@@ -180,12 +180,32 @@ function fixtureFromTsdb(event: TsdbEvent): Fixture | null {
   };
 }
 
-async function fetchTsdbDay(date: string): Promise<Fixture[]> {
+// Several viewers can open the same schedule before the first response
+// populates the TTL cache. Share only that lookup, including its fallback.
+const pendingScores = new Map<string, Promise<Fixture[]>>();
+
+async function scoreboard(key: string, load: () => Promise<Fixture[]>): Promise<Fixture[]> {
+  const cached = cacheGet<Fixture[]>(key);
+  if (cached) return cached;
+  const pending = pendingScores.get(key);
+  if (pending) return structuredClone(await pending);
+  const request = load();
+  pendingScores.set(key, request);
+  try {
+    return await request;
+  } finally {
+    pendingScores.delete(key);
+  }
+}
+
+function fetchTsdbDay(date: string): Promise<Fixture[]> {
+  const cacheKey = `fixtures:tsdb:${date}`;
+  return scoreboard(cacheKey, () => loadTsdbDay(date, cacheKey));
+}
+
+async function loadTsdbDay(date: string, cacheKey: string): Promise<Fixture[]> {
   const key = process.env.SPORTSDB_KEY?.trim() || "123";
   const url = `https://www.thesportsdb.com/api/v1/json/${encodeURIComponent(key)}/eventsday.php?d=${date}&s=Soccer`;
-  const cacheKey = `fixtures:tsdb:${date}`;
-  const cached = cacheGet<Fixture[]>(cacheKey);
-  if (cached) return cached;
   try {
     const { data } = await fetchJson<{ events?: TsdbEvent[] | null }>(url, { timeoutMs: 12_000 });
     const fixtures = (data.events ?? [])
@@ -340,11 +360,14 @@ export async function getFavoriteFixtures(): Promise<Fixture[]> {
   return results.filter((fixture): fixture is Fixture => fixture !== null);
 }
 
-async function fetchEspnLeagueDay(slug: string, date: string): Promise<Fixture[]> {
+function fetchEspnLeagueDay(slug: string, date: string): Promise<Fixture[]> {
   const day = date.replaceAll("-", "");
   const cacheKey = `fixtures:espn:${slug}:${day}`;
-  const cached = cacheGet<Fixture[]>(cacheKey);
-  if (cached) return cached;
+  return scoreboard(cacheKey, () => loadEspnLeagueDay(slug, date, cacheKey));
+}
+
+async function loadEspnLeagueDay(slug: string, date: string, cacheKey: string): Promise<Fixture[]> {
+  const day = date.replaceAll("-", "");
   const url = `https://site.api.espn.com/apis/site/v2/sports/soccer/${slug}/scoreboard?dates=${day}&lang=es&region=ar`;
   try {
     const { data } = await fetchJson<{ leagues?: Array<{ name?: string }>; events?: EspnEvent[] }>(url, {
