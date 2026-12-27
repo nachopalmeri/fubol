@@ -52,7 +52,7 @@ async function catalogAddons(): Promise<AddonRow[]> {
  */
 const HOME_FRESH_MS = 5 * 60_000;
 const HOME_STALE_MS = 6 * 3600_000;
-let homeRefresh: Promise<HomeRow[]> | null = null;
+const homeRefreshes = new Map<string, Promise<HomeRow[]>>();
 
 export async function getHomeRows(maxRows = 10): Promise<HomeRow[]> {
   const revision = await providerRevision();
@@ -62,28 +62,22 @@ export async function getHomeRows(maxRows = 10): Promise<HomeRow[]> {
   if (fresh) return fresh;
 
   const stale = cacheGet<HomeRow[]>(staleKey);
-  if (stale) {
-    // Refresh behind the response, and only once no matter how many visitors
-    // arrive at the same moment.
-    if (!homeRefresh) {
-      homeRefresh = computeHomeRows(maxRows)
-        .then((rows) => {
-          cacheSet(key, rows, HOME_FRESH_MS);
-          cacheSet(staleKey, rows, HOME_STALE_MS);
-          return rows;
-        })
-        .catch(() => stale)
-        .finally(() => {
-          homeRefresh = null;
-        });
-    }
-    return stale;
-  }
+  // The home page and browse fallback ask for different row counts. Only
+  // join a sweep for the same providers and limit, even on the first miss.
+  const pending = homeRefreshes.get(key);
+  if (pending) return stale ?? structuredClone(await pending);
 
-  const rows = await computeHomeRows(maxRows);
-  cacheSet(key, rows, HOME_FRESH_MS);
-  cacheSet(staleKey, rows, HOME_STALE_MS);
-  return rows;
+  const refresh = computeHomeRows(maxRows)
+    .then((rows) => {
+      cacheSet(key, rows, HOME_FRESH_MS);
+      cacheSet(staleKey, rows, HOME_STALE_MS);
+      return rows;
+    })
+    .finally(() => homeRefreshes.delete(key));
+  homeRefreshes.set(key, refresh);
+  if (!stale) return refresh;
+  void refresh.catch(() => undefined);
+  return stale;
 }
 
 async function computeHomeRows(maxRows: number): Promise<HomeRow[]> {
