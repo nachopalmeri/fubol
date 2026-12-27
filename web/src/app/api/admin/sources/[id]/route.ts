@@ -1,4 +1,9 @@
 import { json, readJson, requireAdmin, route } from "@/lib/api";
+import {
+  isOpenAdminSession,
+  maskLiveSourceForResponse,
+  mergeLiveSourceConfig,
+} from "@/lib/admin-redaction";
 import { deleteLiveSource, getLiveSource, upsertLiveSource } from "@/lib/live/sources";
 import type { LiveSourceConfig } from "@/lib/live/types";
 
@@ -8,7 +13,8 @@ export const dynamic = "force-dynamic";
 export const PATCH = route<{ params: Promise<{ id: string }> }>(
   "admin_sources_update",
   async (request, context) => {
-    await requireAdmin();
+    const session = await requireAdmin();
+    const open = isOpenAdminSession(session);
     const { id } = await context.params;
     const existing = await getLiveSource(id);
     if (!existing) return json({ error: "Fuente no encontrada" }, { status: 404 });
@@ -19,6 +25,12 @@ export const PATCH = route<{ params: Promise<{ id: string }> }>(
       url?: string;
       config?: LiveSourceConfig;
     }>(request);
+
+    // Under open access, source URLs are masked in GET so saving a URL back
+    // would overwrite the real credentialed URL; URL edits wait for a password.
+    if (open && body.url !== undefined) {
+      return json({ error: "Cambiar la URL de una fuente necesita entrar con contraseña." }, { status: 403 });
+    }
 
     // The manifest URL is the part that changes when a provider hands out a
     // personal manifest after its one-time verification. Without this the
@@ -32,12 +44,7 @@ export const PATCH = route<{ params: Promise<{ id: string }> }>(
       url = candidate;
     }
 
-    let config = body.config ?? existing.config;
-    const existingSecret = existing.config as LiveSourceConfig & { password?: string };
-    const incomingSecret = config as LiveSourceConfig & { password?: string };
-    if (incomingSecret.password === "__SET__" && existingSecret.password) {
-      config = { ...config, password: existingSecret.password } as LiveSourceConfig;
-    }
+    const config = mergeLiveSourceConfig(existing.config, body.config);
 
     const source = await upsertLiveSource({
       id,
@@ -48,7 +55,7 @@ export const PATCH = route<{ params: Promise<{ id: string }> }>(
       enabled: body.enabled ?? existing.enabled,
       priority: body.priority ?? existing.priority,
     });
-    return json({ source });
+    return json({ source: maskLiveSourceForResponse(source, open) });
   },
 );
 

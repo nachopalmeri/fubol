@@ -1,4 +1,5 @@
 import { json, readJson, requireAdmin, route } from "@/lib/api";
+import { isOpenAdminSession, maskAddonForResponse } from "@/lib/admin-redaction";
 import { deleteAddon, updateAddon, type AddonKind } from "@/lib/vod/store";
 
 export const runtime = "nodejs";
@@ -22,7 +23,7 @@ export const PATCH = route<{ params: Promise<{ id: string }> }>(
     }
     try {
       const addon = await updateAddon(id, body);
-      return json({ addon });
+      return json({ addon: maskAddonForResponse(addon, isOpenAdminSession(session)) });
     } catch (reason) {
       const message = reason instanceof Error ? reason.message : "No se pudo actualizar el addon";
       const status = /no encontrado/i.test(message) ? 404 : 400;
