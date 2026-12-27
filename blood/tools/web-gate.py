@@ -4,6 +4,7 @@ import importlib.util
 import json
 import sys
 
+sys.dont_write_bytecode = True
 spec = importlib.util.spec_from_file_location("subsync_app", sys.argv[1])
 app = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(app)
