@@ -1,0 +1,8 @@
+{
+ "note": "Declared before any run on this data. Thresholds and design may be tuned on dev only; holdout is run once, after a frozen commit. The old AMI ES2002a/ES2004a/IS1009a/TS3003a and FLEURS dev material has been seen and is in neither set.",
+ "sources": "AMI Meeting Corpus (CC BY 4.0, https://groups.inf.ed.ac.uk/ami/corpus/license.shtml) and google/fleurs test split (CC BY 4.0, https://huggingface.co/datasets/google/fleurs). Speech only, no music.",
+ "window": "first 240 s of each recording, the window web/'s sidecar gives ffsubsync",
+ "dev": {"ami": ["ES2008a", "IS1001a"], "fleurs": [{"passage": 0, "audio": "es"}, {"passage": 1, "audio": "en"}]},
+ "holdout": {"ami": ["ES2009a", "IS1003a", "TS3005a"], "fleurs": [{"passage": 4, "audio": "es"}, {"passage": 5, "audio": "en"}]},
+ "fleursOrder": "ids present in both test.tsv files, numeric order, shuffled with random(4096); passage k is ids [30k,30k+30)"
+}
