@@ -408,7 +408,7 @@ export async function start({port=3001,memory=false,admin=false,hls,delay=15,fai
   return {server,stats,core,origin:'http://127.0.0.1:'+server.address().port};
 }
 if(process.argv[1]&&resolve(process.argv[1])===import.meta.filename){
-  const hls=process.env.FUBOL_DEMO_HLS||join(root,'../web/node_modules/hls.js/dist/hls.light.min.js');
+  const hls=process.env.FUBOL_DEMO_HLS||join(root,'../web/node_modules/hls.js/dist/hls.min.js');
   const {origin}=await start({port:Number(process.env.FUBOL_DEMO_PORT||3001),admin:process.argv.includes('--admin-demo'),hls,subtitleProvider:process.env.FUBOL_SUBS_PROVIDER,library:process.env.FUBOL_LIBRARY,
     recognize:process.env.FUBOL_LISTEN?wslRecognizer(process.env.FUBOL_LISTEN,process.env.FUBOL_LISTEN_MODEL):undefined});
   console.log('Fubol local · '+origin);
