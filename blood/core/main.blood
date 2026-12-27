@@ -1,0 +1,32 @@
+@export("fubol_dispatch")
+pub fn dispatch(input: [u8], mut output: [u8]) -> i32 {
+    let message = std.text.from_utf8_slice(input) ?? ""
+    let result = handle(message)
+    if result.len() > output.len() { return -1 }
+    for i in 0..result.len() {
+        output[i] = result.byte(i)
+    }
+    result.len().to_i32()
+}
+
+@derive(std.Json)
+priv struct Request {
+    op: str,
+    text: str = "",
+    id: str = "",
+    x: i64 = 0,
+    y: i64 = 0,
+    z: i64 = 0,
+}
+
+priv fn handle(message: str) -> str {
+    let req: Request = std.json.decode<Request>(message) ?? Request { op: "invalid" }
+    match req.op {
+        "offset" => std.text.show(std.num.clamp(req.x + req.y, -120000, 120000)),
+        _ => "invalid",
+    }
+}
+
+test "dispatch offset" {
+    assert handle("{\"op\":\"offset\",\"x\":100}") == "100"
+}
