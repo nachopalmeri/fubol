@@ -11,7 +11,8 @@ vi.mock("next/headers", () => ({
 
 const { signToken } = await import("@/lib/crypto");
 const { getLiveSource, upsertLiveSource } = await import("@/lib/live/sources");
-const { addAddon } = await import("@/lib/vod/store");
+const { addAddon, listAddonRows } = await import("@/lib/vod/store");
+const debridRoute = await import("@/app/api/admin/debrid/route");
 const sourcesRoute = await import("@/app/api/admin/sources/route");
 const sourceByIdRoute = await import("@/app/api/admin/sources/[id]/route");
 const addonsRoute = await import("@/app/api/admin/addons/route");
@@ -320,6 +321,23 @@ describe("open access: tokens in any path position, and replacing by id", () => 
     expect(text).not.toContain(SYNTHETIC_LIVE_TOKEN);
     expect(text).not.toContain("synth-account-name");
     expect(text).not.toContain(SYNTHETIC_XTREAM_PASS);
+  });
+
+  it("refuses to apply a debrid manifest over stored addon URLs", async () => {
+    const stored = `${stubBase}/eyJzeW50aGV0aWMiOiJkZWJyaWQifQ/manifest.json`;
+    const addon = await addAddon({ url: stored, kind: "vod" });
+    process.env.FUBOL_OPEN_ACCESS = "1";
+
+    const res = await debridRoute.POST(
+      new Request("http://localhost/api/admin/debrid", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ manifestUrl: `https://127.0.0.1/manifest.json`, apply: true }),
+      }),
+      undefined,
+    );
+    expect(res.status).toBe(403);
+    expect((await listAddonRows(undefined, true)).find((row) => row.id === addon.id)!.url).toBe(stored);
   });
 
   it("refuses to replace a source by id, and never stores the placeholder", async () => {

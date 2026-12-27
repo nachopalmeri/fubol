@@ -1,6 +1,6 @@
 import { json, readJson, requireAdmin, route } from "@/lib/api";
 import { getManifest, getStreams } from "@/lib/addons";
-import { isOpenAdminSession, redactUrlsInText } from "@/lib/admin-redaction";
+import { isOpenAdminSession } from "@/lib/admin-redaction";
 import { listAddonRows, updateAddon } from "@/lib/vod/store";
 
 export const runtime = "nodejs";
@@ -44,6 +44,12 @@ export const POST = route("admin_debrid", async (request) => {
     manifestUrl?: string;
     apply?: boolean;
   }>(request);
+
+  // Applying rewrites stored addon URLs, so it waits for a password session
+  // like any other URL edit. Checking a token stays open.
+  if (body.apply && isOpenAdminSession(session)) {
+    return json({ error: "Aplicar el token a los addons necesita entrar con contraseña." }, { status: 403 });
+  }
 
   const provider = (body.provider ?? "").trim().toLowerCase();
   const token = (body.token ?? "").trim();
@@ -125,8 +131,7 @@ export const POST = route("admin_debrid", async (request) => {
     });
     for (const addon of targets) {
       await updateAddon(addon.id, { url: manifestUrl });
-      // A stored name can be the credentialed URL itself.
-      applied.push(isOpenAdminSession(session) ? (redactUrlsInText(addon.name) ?? addon.name) : addon.name);
+      applied.push(addon.name);
     }
   }
 
