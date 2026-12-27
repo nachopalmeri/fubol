@@ -17,7 +17,15 @@ node tools/fixtures.mjs                          # original clips, voices, subti
 node server.mjs                                  # http://localhost:3001
 ```
 
-Set `FUBOL_DEMO_HLS` to `hls.light.min.js` if `web/node_modules` is not installed.
+Set `FUBOL_DEMO_HLS` to `hls.min.js` if `web/node_modules` is not installed (the
+light build has no alternate audio).
+
+## Player controls
+
+Speed (0.75× to 2×, `<` and `>`), quality and audio track (`a`), shown only when
+the stream has more than one. "A la deriva" is the fixture: a stream of our own
+clip in two sizes with a Spanish and an English voice. On touch screens, one tap
+plays or pauses and two taps on a side jump ten seconds.
 
 ## Automatic subtitle sync
 
@@ -161,7 +169,7 @@ original does more, so this is not a like-for-like speed claim.
 | Area | Here | Missing |
 |---|---|---|
 | Catalog | four built-in titles plus your own video folder, search | add-on catalogs, metadata, posters for your videos |
-| Player | HLS and MP4, seek, copy fallback, stall handling, progress, keys | multi-audio, quality choice, speed, TV remote and touch gestures |
+| Player | HLS and MP4, seek, copy fallback, stall handling, progress, keys, speed, quality and audio choice (HLS), touch gestures | audio choice inside an MP4, TV remote on the player, casting |
 | Subtitles | embedded, local provider, sidecar, local file; ES, EN, dual; manual and automatic sync | a real provider, tap-to-sync, reliable sync on meetings and real films (see above) |
 | Live | one synthetic match, agenda, channel matching | real sources, probing, relay, stream proxy |
 | Accounts | local sessions, family links kept in SQLite | real auth |
