@@ -1,0 +1,422 @@
+{
+ "rows": [
+  {
+   "name": "film-en audio · es · none",
+   "status": "applied",
+   "ms": 13861,
+   "after": {
+    "startP50": 80,
+    "startP95": 80,
+    "endP50": 80,
+    "endP95": 80
+   }
+  },
+  {
+   "name": "film-en audio · es · late",
+   "status": "applied",
+   "ms": 2428,
+   "after": {
+    "startP50": 80,
+    "startP95": 80,
+    "endP50": 80,
+    "endP95": 80
+   }
+  },
+  {
+   "name": "film-en audio · es · early",
+   "status": "applied",
+   "ms": 1868,
+   "after": {
+    "startP50": 80,
+    "startP95": 80,
+    "endP50": 80,
+    "endP95": 80
+   }
+  },
+  {
+   "name": "film-en audio · es · far",
+   "status": "applied",
+   "ms": 1886,
+   "after": {
+    "startP50": 80,
+    "startP95": 80,
+    "endP50": 80,
+    "endP95": 80
+   }
+  },
+  {
+   "name": "film-en audio · es · drift25",
+   "status": "applied",
+   "ms": 1956,
+   "after": {
+    "startP50": 80,
+    "startP95": 81,
+    "endP50": 80,
+    "endP95": 81
+   }
+  },
+  {
+   "name": "film-en audio · es · drift24",
+   "status": "applied",
+   "ms": 2398,
+   "after": {
+    "startP50": 85,
+    "startP95": 85,
+    "endP50": 84,
+    "endP95": 85
+   }
+  },
+  {
+   "name": "film-en audio · es · cut",
+   "status": "applied",
+   "ms": 1878,
+   "after": {
+    "startP50": 12502,
+    "startP95": 27421,
+    "endP50": 13010,
+    "endP95": 26898
+   }
+  },
+  {
+   "name": "film-en audio · es · twocuts",
+   "status": "applied",
+   "ms": 2064,
+   "after": {
+    "startP50": 16712,
+    "startP95": 37150,
+    "endP50": 15898,
+    "endP95": 36448
+   }
+  },
+  {
+   "name": "film-en audio · en · none",
+   "status": "applied",
+   "ms": 2183,
+   "after": {
+    "startP50": 80,
+    "startP95": 80,
+    "endP50": 80,
+    "endP95": 80
+   }
+  },
+  {
+   "name": "film-en audio · en · late",
+   "status": "applied",
+   "ms": 2237,
+   "after": {
+    "startP50": 80,
+    "startP95": 80,
+    "endP50": 80,
+    "endP95": 80
+   }
+  },
+  {
+   "name": "film-en audio · en · early",
+   "status": "applied",
+   "ms": 2097,
+   "after": {
+    "startP50": 80,
+    "startP95": 80,
+    "endP50": 80,
+    "endP95": 80
+   }
+  },
+  {
+   "name": "film-en audio · en · far",
+   "status": "applied",
+   "ms": 2098,
+   "after": {
+    "startP50": 80,
+    "startP95": 80,
+    "endP50": 80,
+    "endP95": 80
+   }
+  },
+  {
+   "name": "film-en audio · en · drift25",
+   "status": "applied",
+   "ms": 1945,
+   "after": {
+    "startP50": 80,
+    "startP95": 81,
+    "endP50": 81,
+    "endP95": 81
+   }
+  },
+  {
+   "name": "film-en audio · en · drift24",
+   "status": "applied",
+   "ms": 1881,
+   "after": {
+    "startP50": 74,
+    "startP95": 75,
+    "endP50": 74,
+    "endP95": 75
+   }
+  },
+  {
+   "name": "film-en audio · en · cut",
+   "status": "applied",
+   "ms": 2020,
+   "after": {
+    "startP50": 12520,
+    "startP95": 27689,
+    "endP50": 12666,
+    "endP95": 26563
+   }
+  },
+  {
+   "name": "film-en audio · en · twocuts",
+   "status": "applied",
+   "ms": 4330,
+   "after": {
+    "startP50": 16645,
+    "startP95": 37021,
+    "endP50": 16086,
+    "endP95": 36263
+   }
+  },
+  {
+   "name": "film-es audio · es · none",
+   "status": "applied",
+   "ms": 2315,
+   "after": {
+    "startP50": 80,
+    "startP95": 80,
+    "endP50": 80,
+    "endP95": 80
+   }
+  },
+  {
+   "name": "film-es audio · es · late",
+   "status": "applied",
+   "ms": 1526,
+   "after": {
+    "startP50": 80,
+    "startP95": 80,
+    "endP50": 80,
+    "endP95": 80
+   }
+  },
+  {
+   "name": "film-es audio · es · early",
+   "status": "applied",
+   "ms": 1578,
+   "after": {
+    "startP50": 90,
+    "startP95": 90,
+    "endP50": 90,
+    "endP95": 90
+   }
+  },
+  {
+   "name": "film-es audio · es · far",
+   "status": "applied",
+   "ms": 1396,
+   "after": {
+    "startP50": 80,
+    "startP95": 80,
+    "endP50": 80,
+    "endP95": 80
+   }
+  },
+  {
+   "name": "film-es audio · es · drift25",
+   "status": "applied",
+   "ms": 1859,
+   "after": {
+    "startP50": 80,
+    "startP95": 81,
+    "endP50": 80,
+    "endP95": 81
+   }
+  },
+  {
+   "name": "film-es audio · es · drift24",
+   "status": "applied",
+   "ms": 1635,
+   "after": {
+    "startP50": 74,
+    "startP95": 75,
+    "endP50": 74,
+    "endP95": 75
+   }
+  },
+  {
+   "name": "film-es audio · es · cut",
+   "status": "applied",
+   "ms": 1515,
+   "after": {
+    "startP50": 11978,
+    "startP95": 12152,
+    "endP50": 11981,
+    "endP95": 12155
+   }
+  },
+  {
+   "name": "film-es audio · es · twocuts",
+   "status": "applied",
+   "ms": 1610,
+   "after": {
+    "startP50": 6732,
+    "startP95": 22132,
+    "endP50": 6729,
+    "endP95": 22131
+   }
+  },
+  {
+   "name": "film-es audio · en · none",
+   "status": "applied",
+   "ms": 2730,
+   "after": {
+    "startP50": 80,
+    "startP95": 80,
+    "endP50": 80,
+    "endP95": 80
+   }
+  },
+  {
+   "name": "film-es audio · en · late",
+   "status": "applied",
+   "ms": 1982,
+   "after": {
+    "startP50": 80,
+    "startP95": 80,
+    "endP50": 80,
+    "endP95": 80
+   }
+  },
+  {
+   "name": "film-es audio · en · early",
+   "status": "applied",
+   "ms": 1703,
+   "after": {
+    "startP50": 110,
+    "startP95": 110,
+    "endP50": 110,
+    "endP95": 110
+   }
+  },
+  {
+   "name": "film-es audio · en · far",
+   "status": "applied",
+   "ms": 1932,
+   "after": {
+    "startP50": 80,
+    "startP95": 80,
+    "endP50": 80,
+    "endP95": 80
+   }
+  },
+  {
+   "name": "film-es audio · en · drift25",
+   "status": "applied",
+   "ms": 1714,
+   "after": {
+    "startP50": 81,
+    "startP95": 81,
+    "endP50": 81,
+    "endP95": 81
+   }
+  },
+  {
+   "name": "film-es audio · en · drift24",
+   "status": "applied",
+   "ms": 2007,
+   "after": {
+    "startP50": 74,
+    "startP95": 75,
+    "endP50": 75,
+    "endP95": 75
+   }
+  },
+  {
+   "name": "film-es audio · en · cut",
+   "status": "applied",
+   "ms": 4639,
+   "after": {
+    "startP50": 12027,
+    "startP95": 12202,
+    "endP50": 12031,
+    "endP95": 12205
+   }
+  },
+  {
+   "name": "film-es audio · en · twocuts",
+   "status": "applied",
+   "ms": 2768,
+   "after": {
+    "startP50": 6712,
+    "startP95": 22112,
+    "endP50": 6708,
+    "endP95": 22111
+   }
+  },
+  {
+   "name": "noise 20 dB · es · late",
+   "status": "applied",
+   "ms": 2884,
+   "after": {
+    "startP50": 70,
+    "startP95": 70,
+    "endP50": 70,
+    "endP95": 70
+   }
+  },
+  {
+   "name": "noise 10 dB · es · late",
+   "status": "applied",
+   "ms": 1845,
+   "after": {
+    "startP50": 70,
+    "startP95": 70,
+    "endP50": 70,
+    "endP95": 70
+   }
+  },
+  {
+   "name": "noise 0 dB · es · late",
+   "status": "applied",
+   "ms": 3843,
+   "after": {
+    "startP50": 2395,
+    "startP95": 2595,
+    "endP50": 2399,
+    "endP95": 2598
+   }
+  },
+  {
+   "name": "music 20 dB · es · late",
+   "status": "applied",
+   "ms": 3173,
+   "after": {
+    "startP50": 80,
+    "startP95": 80,
+    "endP50": 80,
+    "endP95": 80
+   }
+  },
+  {
+   "name": "music 10 dB · es · late",
+   "status": "applied",
+   "ms": 1555,
+   "after": {
+    "startP50": 60,
+    "startP95": 60,
+    "endP50": 60,
+    "endP95": 60
+   }
+  },
+  {
+   "name": "WRONG TITLE · es",
+   "status": "applied",
+   "ms": 1564,
+   "after": {
+    "startP50": 17806,
+    "startP95": 39167,
+    "endP50": 17313,
+    "endP95": 37158
+   }
+  }
+ ]
+}

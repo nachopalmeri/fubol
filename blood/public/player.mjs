@@ -10,9 +10,16 @@ export async function mount(core,prefs,api,msg){
   const call=(op,fields)=>core(op,fields);
   let sources=[],copy=0,hls,version=0,failed=false,localURL,first=0,waiting=0,stalls=[],guard;
   let position=prefs['progress:'+key]?.position||0,last=0;
-  let offset=0,es=[],en=[],custom=null,cues=[],active='',language=localStorage.getItem('fubol-demo-language')||'es';
+  let offset=0,es=[],en=[],custom=null,cues=[],active='',raw={es:'',en:'',custom:''},aligned={},generation=0,language=localStorage.getItem('fubol-demo-language')||'es';
   if(!['es','en','dual','off'].includes(language))language='es';
   const parse=text=>JSON.parse(call('cues',{text}));
+  // One alignment per track; the manual shift is added on top of it.
+  const cuesFor=track=>{
+    const a=aligned[track];
+    return a?JSON.parse(call('retime',{text:raw[track],x:a.num,y:a.den,query:JSON.stringify(a.segments)})):parse(raw[track]);
+  };
+  const shown=()=>custom?['custom']:language==='dual'?['es','en']:language==='off'?[]:[language];
+  const optOut=track=>'fubol-noauto:'+key+':'+track;
   function paint(){
     const now=v.currentTime*1000-offset;
     const next=cues.filter(c=>c.start<=now&&c.end>now).map(c=>c.text).join('\n');
@@ -20,12 +27,17 @@ export async function mount(core,prefs,api,msg){
   }
   function adjust(ms,save=true){
     offset=Number(call('offset',{x:Math.round(ms)}));$('#offset').textContent=(offset>0?'+':'')+offset+' ms';paint();
-    if(save&&!own&&!custom)api('/api/subtitles/sync',{...base,offsetMs:offset,lang:language}).catch(()=>msg('No se guardó el desfase.'));
+    if(save&&!own&&!custom){
+      prefs['sync:'+key+':'+language+':0']={offsetMs:offset,lang:language};
+      api('/api/subtitles/sync',{...base,offsetMs:offset,lang:language}).catch(()=>msg('No se guardó el desfase.'));
+    }
   }
   function renderTrack(){
     $('#lang').value=language;
-    cues=language==='off'?[]:custom??(language==='dual'?[...es,...en].sort((a,b)=>a.start-b.start):language==='en'?en:es);
-    adjust(custom?0:prefs['sync:'+key+':'+language]?.offsetMs||0,false);
+    if(!custom){es=cuesFor('es');en=cuesFor('en')}
+    cues=language==='off'?[]:custom?cuesFor('custom'):language==='dual'?[...es,...en].sort((a,b)=>a.start-b.start):language==='en'?en:es;
+    active=null;
+    adjust(custom?0:prefs['sync:'+key+':'+language+':0']?.offsetMs||0,false);
     const transcript=$('#transcript');transcript.replaceChildren();
     for(const cue of cues.slice(0,500)){
       const b=document.createElement('button');b.textContent=clock(cue.start/1000)+' · '+cue.text;
@@ -35,31 +47,80 @@ export async function mount(core,prefs,api,msg){
   }
   async function tracks(){
     if(!own){
-      const read=lang=>fetch('/api/subtitles/proxy?kind='+type+'&lang='+lang,{signal:AbortSignal.timeout(5000)}).then(r=>{if(!r.ok)throw Error();return r.text()}).then(parse).catch(()=>[]);
-      [es,en]=await Promise.all([read('es'),read('en')]);
-      if(!es.length||!en.length)$('#sync').textContent='Una pista no está disponible. Podés abrir un archivo local.';
+      const read=lang=>fetch('/api/subtitles/proxy?id='+id+'&episode='+(base.episode||1)+'&lang='+lang,{signal:AbortSignal.timeout(5000)}).then(r=>{if(!r.ok)throw Error();return r.text()}).catch(()=>'');
+      [raw.es,raw.en]=await Promise.all([read('es'),read('en')]);
+      if(!raw.es||!raw.en)$('#sync').textContent='Una pista no está disponible. Podés abrir un archivo local.';
     }
     renderTrack();
+    if(!own&&!live)await autosync(false);
   }
-  $('#lang').onchange=e=>{language=e.target.value;localStorage.setItem('fubol-demo-language',language);custom=null;renderTrack()};
+  // Audio of a file on this device, decoded and measured here. Nothing is uploaded.
+  async function localSync(text){
+    const file=$('#file')?.files[0];
+    if(!file)throw Error('file');
+    if(file.size>300*1024*1024)throw Error('size');
+    const [{aligner},wasm]=await Promise.all([import('./sync.mjs'),fetch('/fubol.wasm').then(r=>r.arrayBuffer())]);
+    const align=await aligner(wasm);
+    const audio=await new OfflineAudioContext(1,1,16000).decodeAudioData(await file.arrayBuffer());
+    const channel=audio.getChannelData(0),pcm=new Int16Array(channel.length);
+    for(let i=0;i<channel.length;i++)pcm[i]=Math.max(-32768,Math.min(32767,channel[i]*32767));
+    return align.sync(align.levels(new Uint8Array(pcm.buffer)),text);
+  }
+  const describe=a=>{
+    const s=v=>(v>0?'+':'')+(-v/1000).toLocaleString('es-AR',{maximumFractionDigits:2})+' s';
+    const speed=a.num===a.den?'':', velocidad corregida';
+    return a.segments.length>1?a.segments.length+' tramos corregidos'+speed:'corrección de '+s(-a.segments[0].offset)+speed;
+  };
+  // Never replaces timing unless the aligner is confident about the whole track.
+  async function autosync(asked){
+    const wanted=shown(),run=++generation,lines=[];
+    if(!wanted.length)return;
+    for(const track of wanted){
+      const name={es:'Español',en:'Inglés',custom:'Archivo'}[track];
+      if(!asked&&localStorage.getItem(optOut(track)))continue;
+      if(!raw[track]){if(asked)lines.push(name+': sin pista.');continue}
+      localStorage.removeItem(optOut(track));
+      $('#sync').textContent='Escuchando el audio para sincronizar…';
+      let answer;
+      try{
+        answer=own?await localSync(raw[track]):await api('/api/subtitles/autosync',{...base,lang:track==='custom'?'es':track,...(track==='custom'?{text:raw.custom}:{})},'POST',60000);
+      }catch{answer={status:'error'}}
+      if(run!==generation)return;
+      if(answer.status==='ok'){
+        const already=answer.num===answer.den&&answer.segments.length===1&&Math.abs(answer.segments[0].offset)<150;
+        aligned[track]=already?undefined:answer;
+        renderTrack();if(asked)adjust(0);
+        lines.push(name+(already?': ya estaba sincronizado.':': sincronizado con el audio ('+describe(answer)+').'));
+      }else lines.push(name+': no pude sincronizar con seguridad, dejé los tiempos como estaban.');
+    }
+    if(lines.length)$('#sync').textContent=lines.join(' ');
+  }
+  $('#lang').onchange=e=>{
+    language=e.target.value;localStorage.setItem('fubol-demo-language',language);
+    custom=null;generation++;$('#sync').textContent='';renderTrack();
+    if(!own&&!live)autosync(false);
+  };
   $('#subs').onchange=async e=>{
     const file=e.target.files[0];if(!file)return;
     try{
       if(file.size>196608)throw Error();
       const parsed=parse(await file.text());if(!parsed.length)throw Error();
-      custom=parsed;language='es';renderTrack();$('#sync').textContent='Usando el archivo local. No se sube al servidor.';
+      custom=parsed;raw.custom=await file.text();delete aligned.custom;generation++;language='es';renderTrack();
+      $('#sync').textContent=own?'Usando tu archivo. Nada sale de este dispositivo.':'Usando tu archivo. Si lo sincronizás, el texto se envía a tu servidor local.';
     }catch{$('#sync').textContent='No pudimos leer los subtítulos. Usá SRT o VTT de hasta 192 KiB.'}
   };
-  document.querySelectorAll('[data-shift]').forEach(b=>b.onclick=()=>adjust(offset+Number(b.dataset.shift)));
-  $('#reset').onclick=()=>adjust(0);
-  $('#align').onclick=async()=>{
-    const f=$('#subs').files[0];
-    if(!custom||!f||!es.length){$('#sync').textContent='Necesitás un archivo en español y una referencia del mismo video.';return}
-    const ref=await fetch('/api/subtitles/proxy?kind='+type+'&lang=es').then(r=>r.text());
-    const answer=call('align',{text:await f.text(),query:ref});
-    if(answer==='unknown'){$('#sync').textContent='No hay suficientes frases coincidentes. Ajustá a mano.';return}
-    adjust(Number(answer));$('#sync').textContent='Sincronizado por frases coincidentes.';
+  document.querySelectorAll('[data-shift]').forEach(b=>b.onclick=()=>{
+    // A nudge on an unaligned track means the viewer is syncing it by hand.
+    const byHand=shown().filter(track=>!aligned[track]);
+    if(byHand.length){generation++;$('#sync').textContent='';for(const track of byHand)localStorage.setItem(optOut(track),'1')}
+    adjust(offset+Number(b.dataset.shift));
+  });
+  $('#reset').onclick=()=>{
+    generation++;
+    for(const track of shown()){delete aligned[track];localStorage.setItem(optOut(track),'1')}
+    renderTrack();adjust(0);$('#sync').textContent='Volviste a los tiempos originales del archivo.';
   };
+  $('#autosync').onclick=()=>autosync(true);
   const startTracks=tracks();
   function seek(to){
     if(!Number.isFinite(v.duration))return;

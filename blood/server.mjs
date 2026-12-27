@@ -1,18 +1,40 @@
 import http from 'node:http';
-import {randomBytes} from 'node:crypto';
+import {randomBytes,createHash} from 'node:crypto';
+import {spawn} from 'node:child_process';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync,existsSync,createReadStream,statSync,mkdirSync} from 'node:fs';
 import {join,resolve} from 'node:path';
 import {connect} from './public/bridge.mjs';
+import {aligner} from './public/sync.mjs';
 const root=import.meta.dirname, pub=join(root,'public'), runtime=join(root,'.runtime');
 const opaque=()=>randomBytes(18).toString('base64url');
 function reject(status){throw Object.assign(Error('request'),{status})}
-async function input(req){
+async function input(req,limit=16384){
   if(req.headers['content-type']?.split(';')[0]!=='application/json')reject(415);
   const chunks=[];let size=0;
-  for await(const c of req){size+=c.length;if(size>16384)reject(413);chunks.push(c)}
+  for await(const c of req){size+=c.length;if(size>limit)reject(413);chunks.push(c)}
   try{const data=JSON.parse(Buffer.concat(chunks));if(data&&typeof data==='object'&&!Array.isArray(data))return data}catch{}
   reject(400);
+}
+// Decodes a file to the loudness track the aligner reads, one minute at a time.
+function loudness(path,align){
+  return new Promise((ok,no)=>{
+    const child=spawn('ffmpeg',['-nostdin','-v','error','-i',path,'-vn','-ac','1','-ar','16000','-f','s16le','pipe:1'],{windowsHide:true,stdio:['ignore','pipe','ignore'],timeout:600000});
+    const parts=[],CHUNK=320*6000;let held=[],size=0;
+    const flush=data=>{parts.push(align.levels(data))};
+    child.stdout.on('data',data=>{
+      held.push(data);size+=data.length;
+      if(size<CHUNK)return;
+      const all=Buffer.concat(held),whole=all.length-all.length%CHUNK;
+      try{flush(all.subarray(0,whole))}catch(err){child.kill();return no(err)}
+      held=[all.subarray(whole)];size=all.length-whole;
+    });
+    child.on('error',no);
+    child.on('close',code=>{
+      if(code!==0)return no(Object.assign(Error('audio'),{status:503}));
+      try{flush(Buffer.concat(held));ok(new Uint8Array(Buffer.concat(parts)))}catch(err){no(err)}
+    });
+  });
 }
 export function shared(clock=Date.now){
   const cache=new Map(),pending=new Map();
@@ -51,20 +73,23 @@ function file(req,res,path){
   res.on('close',()=>stream.destroy());stream.on('error',()=>res.destroy());stream.pipe(res);
 }
 export async function start({port=3001,memory=false,admin=false,hls,delay=15,fail=()=>false}={}){
-  const core=await connect(readFileSync(join(pub,'fubol.wasm')));
+  const wasm=readFileSync(join(pub,'fubol.wasm'));
+  const [core,align]=await Promise.all([connect(wasm),aligner(wasm)]);
   mkdirSync(runtime,{recursive:true});
   const db=new DatabaseSync(memory?':memory:':join(runtime,'local.sqlite'));
   db.exec('CREATE TABLE IF NOT EXISTS prefs (viewer TEXT, key TEXT, value TEXT, PRIMARY KEY(viewer,key))');
   const list=db.prepare('SELECT key,value FROM prefs WHERE viewer=? ORDER BY rowid DESC');
   const put=db.prepare('INSERT INTO prefs VALUES(?,?,?) ON CONFLICT(viewer,key) DO UPDATE SET value=excluded.value');
-  const sessions=new Map(),links=new Map(),cached=shared(),stats={catalog:0,scoreboard:0,qoe:0};
-  let ready=true;
+  const sessions=new Map(),links=new Map(),cached=shared(),stats={catalog:0,scoreboard:0,qoe:0,decode:0};
+  let ready=true,grantAdmin=admin;
   const boot=Date.now();
-  const provider=(key,ms,load)=>cached(key,ms,async()=>{
+  const provider=(key,ms,load,variant='')=>cached(key+':'+variant,ms,async()=>{
     stats[key]++;await new Promise(resolve=>setTimeout(resolve,delay));
     if(fail(key))reject(503);
     return load();
   });
+  const vod=(limit=12)=>provider('catalog',300000,()=>JSON.parse(core('catalog',{scope:'vod'})).slice(0,limit),limit);
+  const clear=db.prepare('DELETE FROM prefs WHERE viewer=? AND key=?');
   const server=http.createServer(async(req,res)=>{
     const host=req.headers.host;
     const portNow=server.address().port;
@@ -89,7 +114,7 @@ export async function start({port=3001,memory=false,admin=false,hls,delay=15,fai
       const u=new URL(req.url,'http://'+host), p=u.pathname, q=u.searchParams;
       if(u.host!==host)reject(403);
       if(p==='/api/health'&&get)return json({ok:true,local:true});
-      if(get&&/^\/(app\.mjs|bridge\.mjs|player\.mjs|style\.css|fubol\.wasm|manifest\.webmanifest|icon\.svg)$/.test(p)&&!p.slice(1).includes('/'))return file(req,res,join(pub,p.slice(1)));
+      if(get&&/^\/(app\.mjs|bridge\.mjs|sync\.mjs|player\.mjs|style\.css|fubol\.wasm|manifest\.webmanifest|icon\.svg)$/.test(p)&&!p.slice(1).includes('/'))return file(req,res,join(pub,p.slice(1)));
       if(get&&p==='/hls.js'&&hls)return file(req,res,hls);
       if(get&&/^\/art\/(match|film|sea)\.jpg$/.test(p))return file(req,res,join(runtime,p.slice(5)));
       const sid=/(?:^|; *)fb_local=([\w-]+)/.exec(req.headers.cookie||'')?.[1];
@@ -107,8 +132,8 @@ export async function start({port=3001,memory=false,admin=false,hls,delay=15,fai
       if(p==='/api/auth/demo'&&req.method==='POST'){
         session('sandbox','all','viewer');return json({ok:true});
       }
-      if(!s&&!sid&&get&&req.headers.cookie?.includes('fb_local=')!==true&&p[1]!=='f'&&!p.startsWith('/api/')&&!p.startsWith('/media/')){
-        s=session('sandbox','all',admin?'admin':'viewer');
+      if(!s&&!sid&&get&&req.headers.cookie?.includes('fb_local=')!==true&&core('route',{route:p})==='page'){
+        s=session(grantAdmin?'owner':'sandbox','all',grantAdmin?'admin':'viewer');grantAdmin=false;
       }
       if(get&&core('route',{route:p})==='page'){
         if(!s&&p!=='/entrar')return redirect('/entrar');
@@ -143,16 +168,24 @@ export async function start({port=3001,memory=false,admin=false,hls,delay=15,fai
       if(get&&p==='/api/live/events'){
         allow('live');
         const fixtures=await provider('scoreboard',300000,()=>JSON.parse(core('fixtures')));
-        return json({fixtures:fixtures.map(f=>({...f,channelCount:ready&&f.status==='live'?1:0}))});
+        const channels=catalog('live').map(c=>({id:c.id,name:c.title,spanish:true}));
+        const games=fixtures.map(({home,away})=>({home,away}));
+        const ids=JSON.parse(core('matches',{games,channels}));
+        return json({fixtures:fixtures.map((f,i)=>({...f,channelCount:ids[i]?1:0,channel:ids[i]}))});
       }
       if(get&&p==='/api/live/channels'){
         allow('live');const items=catalog('live','',q.get('q')||'');
         return json({total:ready?1:0,channels:items.map(i=>({id:i.id,name:i.title,group:'Fútbol',sourceName:'Local',kind:'hls'}))});
       }
       if(p==='/api/live/qoe'&&req.method==='POST'){allow('live');await input(req);stats.qoe++;return json({ok:true})}
+      if(get&&p==='/api/vod/home'){
+        allow('movie');
+        const limit=Number(q.get('limit')||12);if(![12,30].includes(limit))reject(400);
+        return json({items:await vod(limit)});
+      }
       if(get&&p==='/api/vod/search'){
         allow('movie');
-        await provider('catalog',300000,()=>catalog('movie'));
+        await vod();
         return json({results:catalog('','',q.get('q')||'').filter(i=>i.kind!=='live')});
       }
       if(get&&(p==='/api/vod/streams'||p==='/api/live/session')){
@@ -160,13 +193,39 @@ export async function start({port=3001,memory=false,admin=false,hls,delay=15,fai
         allow(live?'live':'movie');
         const show=item(q.get(live?'channel':'id'));
         if((show.kind==='live')!==live)reject(400);
-        if(!live)await provider('catalog',300000,()=>true);
-        return json({sources:JSON.parse(core('sources',{id:show.id,x:Number(q.get('episode'))||1}))});
+        if(!live)await vod();
+        const episode=Number(q.get('episode')||1);
+        if(show.kind==='series'&&![1,2].includes(episode))reject(400);
+        const sources=JSON.parse(core('sources',{id:show.id,x:show.kind==='series'?episode:1}));
+        return json({sources,sequence:Math.floor((Date.now()-boot)/2000)});
       }
+      // The video a title plays; subtitles and alignments belong to it, not to the title.
+      const media=(id,episode)=>{
+        const show=item(id);allow(show.kind);
+        if(show.kind==='series'&&![1,2].includes(episode))reject(400);
+        const list=JSON.parse(core('sources',{id:show.id,x:show.kind==='series'?episode:1}));
+        return list.at(-1).url.split('/').pop().replace(/\.\w+$/,'');
+      };
+      const language=value=>['es','en'].includes(value)?value:reject(400);
       if(get&&p==='/api/subtitles/proxy'){
-        allow(q.get('kind')==='live'?'live':'movie');
-        const lang=q.get('lang');if(!['es','en'].includes(lang))reject(400);
-        return file(req,res,join(runtime,lang+'.vtt'));
+        const name=media(q.get('id'),Number(q.get('episode')||1)),lang=language(q.get('lang'));
+        return file(req,res,join(runtime,name+'.'+lang+'.vtt'));
+      }
+      if(p==='/api/subtitles/autosync'&&req.method==='POST'){
+        const data=await input(req,262144),name=media(data.id,Number(data.episode||1));
+        const path=join(runtime,name==='film'?'talk.mp4':name+'.mp4');
+        let track=data.text;
+        if(track===undefined)track=readFileSync(join(runtime,name+'.'+language(data.lang)+'.vtt'),'utf8');
+        if(typeof track!=='string'||Buffer.byteLength(track)>196608)reject(400);
+        const {size,mtimeMs}=statSync(path);
+        const digest=value=>createHash('sha256').update(value).digest('base64url').slice(0,22);
+        const edition=digest(name+':'+size+':'+Math.round(mtimeMs)),key='align:'+edition+':'+digest(track);
+        const stored=prefs()[key];
+        if(stored)return json({...stored,cached:true});
+        const loud=await cached('loud:'+edition,3600000,async()=>{stats.decode++;return loudness(path,align)});
+        const answer=align.sync(loud,track);
+        if(answer.status==='ok')put.run(viewer,key,JSON.stringify(answer));
+        return json({...answer,cached:false});
       }
       if(get&&p.startsWith('/media/')){
         const name=p.slice(7);
@@ -177,9 +236,14 @@ export async function start({port=3001,memory=false,admin=false,hls,delay=15,fai
           res.setHeader('Content-Type',mime.m3u8);
           return res.end(core('playlist',{x:Math.floor((Date.now()-boot)/2000)}));
         }
-        return file(req,res,join(runtime,name));
+        return file(req,res,join(runtime,name==='film.mp4'?'talk.mp4':name));
       }
-      if(get&&p==='/api/progress')return json({items:Object.entries(prefs()).filter(([k])=>k.startsWith('progress:')).map(([,v])=>v)});
+      if(get&&p==='/api/progress')return json({items:Object.entries(prefs()).filter(([k,v])=>k.startsWith('progress:')&&v.position>0).map(([,v])=>v).sort((a,b)=>b.updatedAt-a.updatedAt)});
+      if(req.method==='DELETE'&&p==='/api/progress'){
+        const show=item(q.get('id')),episode=Number(q.get('episode')||0);
+        if(![0,1,2].includes(episode))reject(400);
+        clear.run(viewer,'progress:'+show.id+':'+episode);return json({ok:true});
+      }
       if(['/api/progress','/api/subtitles/sync','/api/favorites'].includes(p)&&req.method==='POST'){
         const data=await input(req),show=item(data.id),ep=show.kind==='series'?data.episode:0;
         if(show.kind==='series'&&![1,2].includes(ep))reject(400);
@@ -191,10 +255,12 @@ export async function start({port=3001,memory=false,admin=false,hls,delay=15,fai
           value={id:show.id,type:show.kind,name:show.title,episode:ep,duration,position:Number(core('resume',{x:Math.round(position*1000),y:Math.round(duration*1000)}))/1000,updatedAt:Date.now()};
           k='progress:'+key;
         }else if(p==='/api/subtitles/sync'){
-          if(!Number.isSafeInteger(data.offsetMs)||!['es','en','dual','off'].includes(data.lang))reject(400);
-          value={offsetMs:Number(core('offset',{x:data.offsetMs})),lang:data.lang};k='sync:'+key+':'+data.lang;
+          if(!Number.isSafeInteger(data.offsetMs)||Math.abs(data.offsetMs)>600000||!['es','en','dual','off'].includes(data.lang))reject(400);
+          value={offsetMs:Number(core('offset',{x:data.offsetMs})),lang:data.lang};k='sync:'+key+':'+data.lang+':'+(data.copy===1?1:0);
         }else{if(typeof data.saved!=='boolean')reject(400);value=data.saved;k='fav:'+show.id}
-        put.run(viewer,k,JSON.stringify(value));return json({ok:true,value});
+        if(k.startsWith('progress:')&&!value.position)clear.run(viewer,k);
+        else put.run(viewer,k,JSON.stringify(value));
+        return json({ok:true,value});
       }
       reject(404);
     }catch(error){

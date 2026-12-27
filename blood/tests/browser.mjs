@@ -1,0 +1,109 @@
+// Real player in a real browser, through the same entry point as the family: port 3001.
+//   PLAYWRIGHT_MODULE=<path to playwright> FUBOL_DEMO_HLS=<hls.light.min.js> node tests/browser.mjs
+import assert from 'node:assert/strict';
+import {readFileSync,writeFileSync,mkdirSync} from 'node:fs';
+import {join} from 'node:path';
+import {pathToFileURL} from 'node:url';
+import {start} from '../server.mjs';
+import {vtt,damage,load,display,random} from '../tools/speech.mjs';
+
+const root=join(import.meta.dirname,'..'),runtime=join(root,'.runtime'),shots=join(root,'evidence');
+mkdirSync(shots,{recursive:true});
+const truth=JSON.parse(readFileSync(join(runtime,'film.truth.json')));
+const mod=process.env.PLAYWRIGHT_MODULE;
+const {chromium}=await import(mod?pathToFileURL(join(mod,'index.mjs')).href:'playwright');
+const app=await start({port:Number(process.env.FUBOL_TEST_PORT||3001),memory:true,delay:0,hls:process.env.FUBOL_DEMO_HLS});
+const browser=await chromium.launch({channel:process.env.FUBOL_BROWSER||'chrome'});
+const page=await browser.newPage({viewport:{width:1440,height:900}}),errors=[];
+page.on('pageerror',e=>errors.push(e.message));
+const report={};
+const done=text=>page.waitForFunction(t=>document.querySelector('#sync')?.textContent.includes(t),text,{timeout:60000});
+const at=async ms=>{
+  await page.evaluate(t=>new Promise(ok=>{const v=document.querySelector('video');v.addEventListener('seeked',()=>ok(),{once:true});v.currentTime=t}),ms/1000);
+  await page.waitForTimeout(60);
+  return page.locator('#captions').innerText();
+};
+// Checks captions around reference times: shown just after the line starts, not before it.
+async function follows(lang,lines,shift=0){
+  for(const i of lines){
+    const cue=truth[lang][i],previous=truth[lang][i-1];
+    assert.equal(await at(cue.start+shift+150),cue.text,lang+' line '+i+' missing');
+    if(!previous||cue.start-previous.end>500)assert.notEqual(await at(cue.start+shift-200),cue.text,lang+' line '+i+' early');
+  }
+}
+try{
+  const began=Date.now();
+  await page.goto(app.origin+'/movie/orbita');
+  await done('Español: sincronizado');
+  report.firstSyncMs=Date.now()-began;
+  await follows('es',[3,29,31,59,61,88]);
+  await at(20000);
+  await page.selectOption('#lang','en');
+  await done('Inglés: sincronizado');
+  const position=await page.evaluate(()=>document.querySelector('video').currentTime);
+  assert.ok(Math.abs(position-20)<.2,'language change moved the video to '+position);
+  await follows('en',[88,45,4,70]);
+  await page.selectOption('#lang','dual');
+  await done('Inglés: sincronizado');
+  const both=await at(truth.es[10].start+200);
+  assert.ok(both.includes(truth.es[10].text)&&both.includes(truth.en[10].text),'dual captions: '+both);
+  await page.selectOption('#lang','es');
+  await done('Español');
+  // Manual nudge on top of the automatic alignment survives a reload.
+  for(let i=0;i<3;i++)await page.click('[data-shift="100"]');
+  await page.waitForTimeout(400);
+  await page.reload();
+  await done('Español: sincronizado');
+  await page.waitForFunction(()=>document.querySelector('#offset').textContent==='+300 ms');
+  await follows('es',[7,61],300);
+  await page.click('#reset');
+  assert.equal(await page.locator('#offset').textContent(),'0 ms');
+  const raw=await at(truth.es[70].start+150);
+  assert.notEqual(raw,truth.es[70].text,'reset should return the original, unsynced times');
+  await page.reload();
+  await page.waitForFunction(()=>document.querySelector('video')?.readyState>0);
+  await page.waitForTimeout(1500);
+  assert.notEqual(await at(truth.es[70].start+150),truth.es[70].text,'reset must be remembered');
+  await page.click('#autosync');
+  await done('Español: sincronizado');
+  await follows('es',[70]);
+  await page.screenshot({path:join(shots,'sync-1440.png')});
+  // A file from another film is loaded and must be left alone.
+  const next=random(8);let t=2000;
+  const wrong=vtt(Array.from({length:90},(_,i)=>{const s=t,e=s+900+Math.round(next()*2500);t=e+200+Math.round(next()*3000);return{start:s,end:e,text:'otra película '+i}}));
+  await page.setInputFiles('#subs',{name:'otra.vtt',mimeType:'text/vtt',buffer:Buffer.from(wrong)});
+  await page.click('#autosync');
+  await done('no pude sincronizar con seguridad');
+  assert.equal(await at(2100),'otra película 0');
+  // Own video from disk: decoded and aligned in the page, nothing uploaded.
+  const posts=[];
+  page.on('request',r=>{if(r.method()==='POST')posts.push(new URL(r.url()).pathname)});
+  await page.goto(app.origin+'/movie/local');
+  await page.setInputFiles('#file',join(runtime,'talk.mp4'));
+  await page.waitForFunction(()=>document.querySelector('video').readyState>0);
+  const own=display(load('film-en').cues,'es',5);
+  await page.setInputFiles('#subs',{name:'mio.vtt',mimeType:'text/vtt',buffer:Buffer.from(vtt(damage.late(own)))});
+  const clock=Date.now();
+  await page.click('#autosync');
+  await done('Archivo: sincronizado');
+  report.localSyncMs=Date.now()-clock;
+  assert.equal(await at(own[50].start+150),own[50].text);
+  assert.deepEqual(posts.filter(p=>p.includes('subtitles')),[]);
+  await page.setViewportSize({width:390,height:844});
+  await page.goto(app.origin+'/movie/orbita');
+  await done('Español: sincronizado');
+  await follows('es',[12]);
+  report.overflowAt390=await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth);
+  assert.ok(report.overflowAt390<=0,'horizontal overflow at 390 px');
+  await page.screenshot({path:join(shots,'sync-390.png'),fullPage:true});
+  assert.deepEqual(errors,[]);
+  report.result='pass';report.decodes=app.stats.decode;
+  writeFileSync(join(shots,'browser.json'),JSON.stringify(report,null,1)+'\n');
+  console.log(report);
+}catch(error){
+  console.log('state:',await page.locator('#sync').textContent().catch(()=>''),'| errors:',errors);
+  await page.screenshot({path:join(shots,'failure.png'),fullPage:true}).catch(()=>{});
+  throw error;
+}finally{
+  await browser.close();app.server.close();app.server.closeAllConnections();
+}

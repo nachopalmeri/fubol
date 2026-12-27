@@ -1,7 +1,8 @@
-// Deterministic silent clips, generated from pixels. No external media.
+// Deterministic clips generated from pixels and local voices. No external media.
 import {spawn} from "node:child_process";
 import {once} from "node:events";
-import {mkdirSync,writeFileSync,existsSync} from "node:fs";
+import {mkdirSync,writeFileSync,existsSync,renameSync,rmSync} from "node:fs";
+import {prepare,load,display,damage,vtt} from "./speech.mjs";
 import {fileURLToPath} from "node:url";
 const dir=fileURLToPath(new URL("../.runtime/",import.meta.url));
 mkdirSync(dir,{recursive:true});
@@ -70,10 +71,24 @@ async function make(kind){
   }
 }
 for(const kind of ["film","match","sea"])await make(kind);
-for(const [lang,lines] of Object.entries({es:["Arranca el viaje.","La luz cambia de color.","Ya se ve el horizonte.","Un último destello."],en:["The journey begins.","The light changes color.","The horizon is in sight.","One last flash."]})){
-  writeFileSync(dir+lang+".vtt","WEBVTT\n\n"+lines.map((text,i)=>{
-    const stamp=v=>"00:00:"+String(v).padStart(2,"0")+".000";
-    return stamp(i*6+1)+" --> "+stamp(i*6+5)+"\n"+text;
-  }).join("\n\n"));
+// Orbita gets six minutes of original spoken dialogue over its looping picture.
+prepare();
+const {pcm,cues}=load("film-en");
+if(!existsSync(dir+"talk.mp4")){
+  writeFileSync(dir+"talk.raw",pcm);
+  const args=["-nostdin","-loglevel","error","-stream_loop","-1","-i","film.mp4","-f","s16le","-ar","16000","-ac","1","-i","talk.raw","-t",String(pcm.length/32000),"-map","0:v","-map","1:a","-c:v","copy","-c:a","aac","-aac_coder","fast","-movflags","+faststart","talk.tmp.mp4"];
+  const p=spawn("ffmpeg",args,{cwd:dir,windowsHide:true,stdio:"inherit",timeout:120000});
+  if((await once(p,"exit"))[0]!==0)throw Error("FFmpeg dialogue");
+  renameSync(dir+"talk.tmp.mp4",dir+"talk.mp4");rmSync(dir+"talk.raw");
 }
-console.log("3 original clips, 12 HLS segments, ES/EN captions");
+// The served Orbita tracks are broken on purpose, so automatic sync has real work:
+// Spanish was "cut for another edition", English for another frame rate.
+writeFileSync(dir+"film.es.vtt",vtt(damage.twocuts(display(cues,"es",5))));
+writeFileSync(dir+"film.en.vtt",vtt(damage.drift25(display(cues,"en",6))));
+writeFileSync(dir+"film.truth.json",JSON.stringify({es:display(cues,"es",5),en:display(cues,"en",6)}));
+// The other clips are silent: short captions, nothing to align against.
+for(const [lang,lines] of Object.entries({es:["Arranca el viaje.","La luz cambia de color.","Ya se ve el horizonte.","Un último destello."],en:["The journey begins.","The light changes color.","The horizon is in sight.","One last flash."]})){
+  const short=lines.map((text,i)=>({start:(i*6+1)*1000,end:(i*6+5)*1000,text}));
+  for(const media of ["sea","match"])writeFileSync(dir+media+"."+lang+".vtt",vtt(short));
+}
+console.log("Original clips, HLS segments, spoken dialogue and ES/EN captions");

@@ -24,15 +24,17 @@ priv struct Request {
     flags: str = "",
     saved: str = "",
     ready: bool = true,
+    games: Vec<Game> = [],
+    channels: Vec<Channel> = [],
 }
 
 priv fn bounded(value: i64) -> i64 {
-    std.num.clamp(value, -120000, 120000)
+    std.num.clamp(value, -600000, 600000)
 }
 
 priv fn progress(value: i64, duration: i64) -> i64 {
     if duration < 1 || duration > 86400000 || value <= 0 { return 0 }
-    if value >= duration || value * 100 >= duration * 97 { return 0 }
+    if value >= duration || value * 100 >= duration * 96 { return 0 }
     value
 }
 
@@ -51,9 +53,10 @@ priv fn stamp(text: str) -> i64 {
     let h = if i == 2 { std.num.parse_i64(parts[0]) ?? -1 } else { 0 }
     let m = std.num.parse_i64(parts[i - 1]) ?? -1
     let sec = parts[i].split(".")
-    if sec.len() != 2 || sec[1].len() != 3 { return -1 }
+    if sec.len() != 2 || sec[1].is_empty() || sec[1].len() > 3 { return -1 }
     let s = std.num.parse_i64(sec[0]) ?? -1
-    let ms = std.num.parse_i64(sec[1]) ?? -1
+    let scale: i64 = if sec[1].len() == 1 { 100 } else if sec[1].len() == 2 { 10 } else { 1 }
+    let ms = (std.num.parse_i64(sec[1]) ?? -1) * scale
     if h < 0 || h > 24 || m < 0 || m >= 60 || s < 0 || s >= 60 || ms < 0 || ms > 999 { return -1 }
     h * 3600000 + m * 60000 + s * 1000 + ms
 }
@@ -68,6 +71,7 @@ priv struct Cue {
 priv fn read_cues(data: str) -> Vec<Cue> {
     let cues: Vec<Cue> = []
     if data.len() > 196608 { return cues }
+    if data.contains("[Events]") { return ass_cues(data) }
     let blocks = data.replace("\r", "").split("\n\n")
     for block in blocks {
         let lines = block.trim().split("\n")
@@ -188,6 +192,9 @@ priv fn handle(message: str) -> str {
     let req = std.json.decode<Request>(message) ?? Request { op: "invalid" }
     match req.op {
         "page" => "${nav(req)}<main>${page(req)}</main><footer>Fubol · Entorno local de prueba</footer>",
+        "matches" => std.json.encode(matches(req.games, req.channels)),
+        "tap" => std.text.show(tap(req.x, req.y)),
+        "audio" => audio_shift(req.text, req.query),
         "allow" => if entitled(req.scope, req.text) { "yes" } else { "no" },
         "route" => route_type(req.route),
         "sources" => std.json.encode(sources(req.id, req.x)),
@@ -198,6 +205,7 @@ priv fn handle(message: str) -> str {
         "seek" => std.text.show(std.num.clamp(req.x, 0, std.num.max(req.y, 0))),
         "stall" => verdict(req.x, req.y, req.z, req.ready),
         "cues" => std.json.encode(read_cues(req.text)),
+        "retime" => std.json.encode(retime(req.text, req.x, req.y, req.query)),
         "align" => align(req.text, req.query),
         "catalog" => std.json.encode(selected(req)),
         "format" => if req.ready || req.text.ends_with(".m3u8") { "hls" } else { "mp4" },
@@ -213,7 +221,7 @@ test "caps and shift" {
     assert stamp("00:61.234") == -1
     assert align(s, s) == "unknown"
     assert progress(9700, 10000) == 0
-    assert progress(9699, 10000) == 9699
+    assert progress(9599, 10000) == 9599
     assert verdict(3, 3600, 12000, true) == "switch"
     assert verdict(3, 3600, 12000, false) == "more-margin"
 }
@@ -284,11 +292,11 @@ priv fn player(item: Item, episode: i64) -> str {
     } else {
         "<button data-jump='-10'>−10 s</button><button data-jump='10'>+10 s</button>"
     }
-    "<div class='watch' data-id='${item.id}' data-type='${item.kind}' data-episode='$episode'><a href='$back'>← Volver</a><h1>$title</h1><div class='stage'><div><div id='screen'><video playsinline preload='metadata' poster='/art/${item.media}.jpg' aria-label='$title'></video><div id='captions'></div></div><div class='transport'><button id='play'>Reproducir</button>$controls<button id='mute'>Silenciar</button><button id='full'>Pantalla completa</button></div><div class='rail'><input aria-label='Posición' id='time' type='range' min='0' max='24' step='0.1' value='0'><output id='clock'>0:00</output></div><p id='state' role='status'>Preparando video…</p><button id='retry' hidden>Reintentar</button>$link</div>${subtitle_panel()}</div></div>"
+    "<div class='watch' data-id='${item.id}' data-type='${item.kind}' data-episode='$episode'><a href='$back'>← Volver</a><h1>$title</h1><div class='stage'><div><div id='screen'><video playsinline preload='metadata' poster='/art/${item.media}.jpg' aria-label='$title'></video><div id='captions'></div></div><div class='transport'><button id='play'>Reproducir</button>$controls<button id='mute'>Silenciar</button><button id='pip'>Ventana flotante</button><button id='full'>Pantalla completa</button></div><div class='rail'><input aria-label='Posición' id='time' type='range' min='0' max='24' step='0.1' value='0'><output id='clock'>0:00</output></div><p id='state' role='status'>Preparando video…</p><button id='retry' hidden>Reintentar</button>$link</div>${subtitle_panel()}</div></div>"
 }
 
 priv fn subtitle_panel() -> str {
-    "<aside><h2>Subtítulos</h2><label>Idioma<select id='lang'><option value='es'>Español</option><option value='en'>Inglés</option><option value='dual'>Español e inglés</option><option value='off'>Sin subtítulos</option></select></label><label>Archivo local SRT o VTT<input type='file' id='subs' accept='.srt,.vtt'></label><h3>Sincronización</h3><div class='shift'><button data-shift='-100' aria-label='Adelantar 100 ms'>−</button><output id='offset'>0 ms</output><button data-shift='100' aria-label='Retrasar 100 ms'>+</button></div><p>Un valor positivo retrasa el texto.</p><button id='align'>Alinear con la referencia</button><button id='reset'>Restablecer</button><p role='status' id='sync'></p><details><summary>Diálogos</summary><div id='transcript'></div></details></aside>"
+    "<aside><h2>Subtítulos</h2><label>Idioma<select id='lang'><option value='es'>Español</option><option value='en'>Inglés</option><option value='dual'>Español e inglés</option><option value='off'>Sin subtítulos</option></select></label><label>Archivo local SRT, VTT o ASS<input type='file' id='subs' accept='.srt,.vtt,.ass,.ssa'></label><h3>Sincronización</h3><div class='shift'><button data-shift='-100' aria-label='Adelantar 100 ms'>−</button><output id='offset'>0 ms</output><button data-shift='100' aria-label='Retrasar 100 ms'>+</button></div><p>Un valor positivo retrasa el texto.</p><button id='autosync'>Sincronizar con el audio</button><button id='reset'>Restablecer</button><p role='status' id='sync'></p><details><summary>Diálogos</summary><div id='transcript'></div></details></aside>"
 }
 
 priv fn page(r: Request) -> str {
@@ -392,4 +400,117 @@ test "safe rendering" {
     assert !html.contains("<script>")
     assert !page(Request { op: "page", route: "/admin" }).contains("Crear acceso")
     assert !page(Request { op: "page", route: "/watch/live/sur", scope: "vod" }).contains("<video")
+}
+priv fn ass_cues(data: str) -> Vec<Cue> {
+    let out: Vec<Cue> = []
+    for line in data.lines() {
+        if !line.starts_with("Dialogue:") { continue }
+        let fields = line.split(",")
+        if fields.len() < 10 { continue }
+        let a = stamp(fields[1])
+        let b = stamp(fields[2])
+        if a < 0 || b <= a { continue }
+        let words = std.text.join(fields.slice(9, fields.len()), ",").replace("\\N", "\n")
+        if words.len() > 1000 { continue }
+        out.push(Cue { start: a, end: b, text: move words })
+        if out.len() >= 3000 { break }
+    }
+    out
+}
+
+priv fn tap(now: i64, start: i64) -> i64 {
+    let diff = std.num.clamp(now, 0, 86400000) - std.num.clamp(start, 0, 86400000) - 300
+    let rounded = if diff < 0 { (diff - 49) / 100 } else { (diff + 50) / 100 }
+    bounded(rounded * 100)
+}
+
+// Input consists of sparse, paired audio onset markers in milliseconds.
+priv fn audio_shift(recorded: str, transcript: str) -> str {
+    let a = recorded.split(",")
+    let b = transcript.split(",")
+    if a.len() != b.len() || a.len() < 4 || a.len() > 256 { return "unknown" }
+    let deltas: Vec<i64> = []
+    for i in 0..a.len() {
+        let x = std.num.parse_i64(a[i]) ?? -1
+        let y = std.num.parse_i64(b[i]) ?? -1
+        if x < 0 || y < 0 || x > 86400000 || y > 86400000 { return "unknown" }
+        deltas.push(x - y)
+    }
+    deltas.sort()
+    let mid = deltas[deltas.len() / 2]
+    let votes: u64 = 0
+    for d in deltas {
+        if d >= mid - 350 && d <= mid + 350 { votes += 1 }
+    }
+    if votes * 4 < deltas.len() * 3 || bounded(mid) != mid { return "unknown" }
+    std.text.show(mid)
+}
+
+@derive(std.Json)
+priv struct Game {
+    home: str,
+    away: str,
+    station: str = "",
+}
+
+@derive(std.Json)
+priv struct Channel {
+    id: str,
+    name: str,
+    spanish: bool = false,
+}
+
+priv fn team(label: str) -> str {
+    let name = normalized(label)
+    match name {
+        "bolonia" => "bologna",
+        "napoles" => "napoli",
+        "niza" => "nice",
+        "marsella" => "marseille",
+        "brujas" => "brugge",
+        _ => name,
+    }
+}
+
+priv fn matches(games: Vec<Game>, channels: Vec<Channel>) -> Vec<str> {
+    let index = Map.new<str, str>()
+    for row in channels {
+        let sides = row.name.split(" vs ")
+        if sides.len() == 2 {
+            let home = team(sides[0])
+            let away = team(sides[1])
+            if home.is_empty() || away.is_empty() { continue }
+            let key = "$home|$away"
+            if !index.contains(key) || row.spanish {
+                index.insert(move key, row.id.clone())
+                index.insert("$away|$home", row.id.clone())
+            }
+        } else {
+            let key = team(row.name)
+            if !key.is_empty() && (!index.contains(key) || row.spanish) { index.insert(move key, row.id.clone()) }
+        }
+    }
+    let hits: Vec<str> = []
+    for game in games {
+        let key = "${team(game.home)}|${team(game.away)}"
+        let id = index.get(key) ?? (index.get(team(game.station)) ?? "")
+        hits.push(move id)
+    }
+    hits
+}
+
+test "station and Spanish narration" {
+    let rows: Vec<Channel> = [Channel { id: "a", name: "Bologna vs Como" }, Channel { id: "b", name: "Bologna vs Como", spanish: true }, Channel { id: "c", name: "Canal" }]
+    let games: Vec<Game> = [Game { home: "Como", away: "Bolonia", station: "Canal" }, Game { home: "Como", away: "Otro", station: "Canal" }]
+    let ids = matches(games, rows)
+    assert ids[0] == "b"
+    assert ids[1] == "c"
+}
+
+test "fractional captions and reaction time" {
+    assert tap(1701, 1000) == 400
+    assert tap(900, 1000) == -400
+    assert stamp("01:01:17.42") == 3677420
+    assert audio_shift("1200,4200,5200,9800", "1000,4000,5000,9600") == "200"
+    assert audio_shift("1200,4200,5400,9800", "100,800,1300,9600") == "unknown"
 }

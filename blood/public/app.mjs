@@ -1,7 +1,7 @@
 import {connect} from './bridge.mjs';
 const $=s=>document.querySelector(s);
-export async function api(path,body,method=body?'POST':'GET'){
-  const res=await fetch(path,{method,headers:body?{'Content-Type':'application/json'}:{},body:body?JSON.stringify(body):undefined,keepalive:method==='POST',signal:AbortSignal.timeout(8000)});
+export async function api(path,body,method=body?'POST':'GET',wait=8000){
+  const res=await fetch(path,{method,headers:body?{'Content-Type':'application/json'}:{},body:body?JSON.stringify(body):undefined,keepalive:method==='POST',signal:AbortSignal.timeout(wait)});
   if(!res.ok)throw Error('No pudimos completar la operación. Volvé a intentar.');
   return res.json();
 }
