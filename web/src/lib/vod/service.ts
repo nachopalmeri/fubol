@@ -446,7 +446,7 @@ export async function getPlayableVodStreams(type: string, id: string): Promise<V
   // player needs somewhere else to go when a swarm has no seeders left.
   for (const source of interleaveByAddon(torrents, 12)) {
     sources.push(source);
-    kinds[source.id] = "mp4";
+    kinds[source.id] = source.transcoded ? "hls" : "mp4";
   }
 
   // Ask the streaming server for the first bytes of the best candidate now, so

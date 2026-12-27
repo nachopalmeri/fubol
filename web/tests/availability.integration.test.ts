@@ -1,6 +1,6 @@
 import http from "node:http";
 import type { AddressInfo } from "node:net";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { availableMeta, filterAvailable, validateVodSource } from "../src/lib/vod/availability";
 import { normalizeStreams } from "../src/lib/vod/rank";
 import { addAddon } from "../src/lib/vod/store";
@@ -22,6 +22,11 @@ beforeAll(async () => {
         ? [...Array.from({ length: 48 }, (_, index) => ({ id: `missing-${index}`, type: "movie", name: `Missing ${index}` })), metas[0]]
         : metas;
       res.end(JSON.stringify({ metas: list }));
+    } else if (req.url === "/stream/movie/torrents.json") {
+      res.end(JSON.stringify({ streams: [
+        { infoHash: "a".repeat(40), fileIdx: 0, title: "Fixture 1080p HEVC.mkv" },
+        { infoHash: "b".repeat(40), fileIdx: 0, title: "Fixture 720p H264.mp4" },
+      ] }));
     } else if (req.url?.startsWith("/stream/")) {
       const id = req.url.split("/").pop()?.replace(".json", "");
       res.end(JSON.stringify({ streams: id === "p2p" ? [{ infoHash: "abc", title: "P2P" }] : [{ url: `${base}/${id === "available" ? "video.mp4" : id === "html" ? "fake.mp4" : "video.mkv"}` }] }));
@@ -72,6 +77,20 @@ describe("availability-first browsing", () => {
     const source = normalizeStreams({ id: "test", name: "Test", kind: "vod", url: `${base}/manifest.json` }, [{ url: `${base}/fake.mp4` }])[0]!;
     expect(await validateVodSource(source)).toBeNull();
     expect((await getPlayableVodStreams("movie", "html")).sources).toEqual([]);
+  });
+  it("selects HLS for remuxed torrents and native playback for plain MP4", async () => {
+    vi.stubEnv("FUBOL_TORRENT_SERVER", base);
+    try {
+      const { sources, kinds } = await getPlayableVodStreams("movie", "torrents");
+      expect(sources.map((source) => [new URL(source.url).pathname, kinds[source.id]])).toEqual(
+        expect.arrayContaining([
+          [expect.stringMatching(/\.m3u8$/), "hls"],
+          [`/${"b".repeat(40)}/0`, "mp4"],
+        ]),
+      );
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
   it("validates an actual episode, not the series id or an unreleased episode", async () => {
     const calls: string[] = [];
