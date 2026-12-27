@@ -1,5 +1,5 @@
 import { fetchUpstream, readTextLimited, detectGate, looksLikePlaylist, UpstreamError } from "@/lib/http";
-import { signStreamUrl, verifyStreamToken, sanitizeHeaders } from "@/lib/stream-token";
+import { INSTANCE_ID, signStreamUrl, verifyStreamToken, sanitizeHeaders } from "@/lib/stream-token";
 import { rewritePlaylist } from "@/lib/live/playlist";
 import { noteFailure, noteSuccess } from "@/lib/live/rank";
 import { logger } from "@/lib/logger";
@@ -7,6 +7,7 @@ import { sanitizeUrl } from "@/lib/crypto";
 import { getSession } from "@/lib/auth";
 import { torrentServerBase } from "@/lib/vod/torrent";
 import { getStreams } from "@/lib/addons";
+import { LIVE_REUSE_MS } from "@/lib/live/session";
 import { getLiveSource } from "@/lib/live/sources";
 import { syncTorrentServerSettings } from "@/lib/vod/torrent";
 
@@ -51,11 +52,12 @@ function streamKey(url: string): string {
 async function resolveAddonTarget(
   ref: { i: string; t: string; s: string },
   original: string,
+  reuseMs: number,
 ): Promise<string | null> {
   const source = await getLiveSource(ref.s);
   if (!source) return null;
   const addonRef = { id: source.id, name: source.name, url: source.url, kind: "live" as const };
-  const streams = await getStreams(addonRef, ref.t, ref.i, { fresh: true });
+  const streams = await getStreams(addonRef, ref.t, ref.i, { fresh: true, reuseMs });
   const usable = streams.filter((stream): stream is typeof stream & { url: string } => Boolean(stream.url));
   if (usable.length === 0) return null;
   const key = streamKey(original);
@@ -65,7 +67,7 @@ async function resolveAddonTarget(
 
 export async function GET(request: Request): Promise<Response> {
   const token = new URL(request.url).searchParams.get("t");
-  const payload = verifyStreamToken(token);
+  const payload = verifyStreamToken(token, "stream");
   if (!payload) {
     return Response.json({ error: "Token inválido" }, { status: 401 });
   }
@@ -83,18 +85,35 @@ export async function GET(request: Request): Promise<Response> {
   // The upstream URL may have been minted by another instance, from another
   // address, and the provider only honours it for the address that asked for
   // it. Re-resolving here keeps both requests on the same one.
+  //
+  // The player asks for this URL again every few seconds while a match is on.
+  // Asking the provider each time tripped its rate limit within minutes, so:
+  // a server with a single egress address (the home server) keeps the URL it
+  // was given and only re-resolves when the provider rejects it; a platform
+  // that rotates addresses re-resolves, sharing one answer per instance for a
+  // few seconds.
   let target = payload.u;
-  if (payload.a) {
+  const rotatingEgress = Boolean(process.env.VERCEL);
+  const reResolve = async (reuseMs: number): Promise<boolean> => {
+    if (!payload.a) return false;
     try {
-      const fresh = await resolveAddonTarget(payload.a, payload.u);
-      if (fresh) target = fresh;
+      const fresh = await resolveAddonTarget(payload.a, payload.u, reuseMs);
+      if (fresh) {
+        target = fresh;
+        return true;
+      }
     } catch (error) {
       logger.warn("stream_addon_resolve_failed", {
         sourceId: payload.s,
         error: error instanceof Error ? error.message : "error",
       });
     }
-  }
+    return false;
+  };
+  // The instance that found the signal already holds a URL the provider
+  // accepts from it: asking again only cost a provider call (0.5-1.6 s) at
+  // every start. If the URL stops working, the 403 path below re-resolves.
+  if (rotatingEgress && payload.n !== INSTANCE_ID) await reResolve(LIVE_REUSE_MS);
 
   // A swarm-backed file has to find peers before the first byte arrives:
   // measured at 63.7 s against a cold torrent and 6.6 s once the streaming
@@ -121,7 +140,9 @@ export async function GET(request: Request): Promise<Response> {
     // that somebody else is watching.
     if (res.status === 403 && !range) {
       await res.text().catch(() => "");
-      await new Promise((resolve) => setTimeout(resolve, 3000));
+      // A URL minted for another address (or expired) is fixed by asking the
+      // addon again; a slot held by our own earlier check frees itself.
+      if (!(await reResolve(0))) await new Promise((resolve) => setTimeout(resolve, 3000));
       const retry = await fetchUpstream(target, {
         headers,
         range,
@@ -151,13 +172,22 @@ export async function GET(request: Request): Promise<Response> {
       if (gate) throw new UpstreamError(`La fuente pide ${gate}`, 502);
       if (!looksLikePlaylist(text)) throw new UpstreamError("Playlist inválida", 502);
 
-      const rewritten = rewritePlaylist(text, finalUrl, (absolute) =>
-        signStreamUrl(
+      // Live segments from this provider are not tied to the address that
+      // asked for the playlist and allow any origin, so the browser can fetch
+      // them straight from the CDN: measured 6.7 MB in 0.8 s direct against
+      // 3.3 MB in 1.1-1.6 s through this function. The proxied URL stays as
+      // the fallback the player uses if the direct one fails.
+      const offerDirect = payload.k === "live" && !payload.h && !payload.r;
+      const rewritten = rewritePlaylist(text, finalUrl, (absolute, role) => {
+        const proxied = signStreamUrl(
           absolute,
           { headers: payload.h, referer: payload.r, sourceId: payload.s, kind: payload.k },
           remainingTtl,
-        ),
-      );
+        );
+        return offerDirect && role === "media" && absolute.startsWith("https://")
+          ? `${proxied}&d=${encodeURIComponent(absolute)}`
+          : proxied;
+      });
       noteSuccess(target);
       return new Response(rewritten, {
         status: 200,

@@ -54,6 +54,14 @@ export const env = {
     const value = process.env.FUBOL_BASE_URL?.trim();
     return value ? value.replace(/\/+$/, "") : undefined;
   },
+  /**
+   * Temporary "no passwords" mode: anyone who opens the app gets in, family
+   * links skip their PIN, and the panel opens without a login. Off unless
+   * FUBOL_OPEN_ACCESS=1, so removing the variable restores every check.
+   */
+  get openAccess(): boolean {
+    return process.env.FUBOL_OPEN_ACCESS?.trim() === "1";
+  },
   get adminPassword(): string | undefined {
     return process.env.FUBOL_ADMIN_PASSWORD?.trim() || undefined;
   },
@@ -90,8 +98,16 @@ export const env = {
   get defaultLocale(): string {
     return process.env.FUBOL_LOCALE?.trim() || "es-AR";
   },
+  /**
+   * The family's clock, not the server's. Vercel runs in UTC (`TZ=:UTC`), and
+   * taking that showed Rosario Central–River at 22:00 instead of 19:00.
+   * FUBOL_TIMEZONE wins; a UTC server clock is ignored.
+   */
   get timezone(): string {
-    return safeTimeZone(process.env.TZ);
+    const explicit = process.env.FUBOL_TIMEZONE?.trim();
+    if (explicit) return safeTimeZone(explicit);
+    const server = (process.env.TZ ?? "").trim().replace(/^:/, "");
+    return safeTimeZone(/^(utc|gmt|etc\/utc|etc\/gmt|z)?$/i.test(server) ? undefined : server);
   },
 };
 

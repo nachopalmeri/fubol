@@ -1,0 +1,28 @@
+{
+  "source": "IS1001a",
+  "license": "Derived from AMI Meeting Corpus, CC BY 4.0; paraphrased and translated by a language model",
+  "lines": [
+    [0, 0, "How does this clip on?", "¿Cómo se pone esto?"],
+    [2, 2, "At least there aren't loads of wires.", "Al menos no hay tantos cables."],
+    [3, 3, "Recording already? Great—welcome, everyone.", "¿Ya está grabando? Bueno, bienvenidos a todos."],
+    [4, 5, "We're gathered to launch our fresh remote design.", "Nos reunimos para iniciar el diseño de un nuevo control remoto."],
+    [6, 7, "I'll begin with a quick welcome and opening remarks.", "Arranco con una cálida bienvenida y unas palabras iniciales."],
+    [8, 9, "Next, we'll review the product and the stages required to build it.", "Luego vemos cuál será el producto y los pasos para diseñarlo."],
+    [10, 10, "After that, we'll share any initial thoughts we have.", "Después charlamos si ya tenemos algunas ideas."],
+    [11, 12, "Finally, I'll assign the individual tasks needed to finish the work.", "Al cierre reparto las tareas que cada uno tendrá que completar."],
+    [13, 14, "Quick note: you gave us 25 minutes, yet my next meeting starts soon.", "Un detalle: dijiste 25 minutos, pero pronto tengo otra reunión."],
+    [15, 15, "Could we pick up the pace slightly?", "¿Podríamos apurarnos un poco?"],
+    [19, 19, "Right, regarding our lawnmower team.", "Sí, para el proyecto de la cortadora de césped."],
+    [20, 21, "Alright. To beat our rivals with this remote, we need an edge.", "Bien. Para superar a la competencia, el control necesita destacarse."],
+    [22, 23, "It has to feel fresh, stylish, and effortless to operate.", "Tiene que ser original, moderno y muy fácil de usar."],
+    [24, 25, "Design splits into three core phases, starting with functional design.", "El diseño se divide en tres etapas, empezando por lo funcional."],
+    [26, 26, "Next comes conceptual design, followed by detailed design.", "Después sigue el diseño conceptual y, por último, el detallado."],
+    [27, 28, "Functional design maps key user needs and core technical features.", "El diseño funcional define necesidades del usuario y funciones técnicas."],
+    [29, 30, "Conceptual design picks the components and shapes the user interface.", "En lo conceptual definimos los componentes y el tipo de interfaz."],
+    [31, 31, "We'll also look at current interface trends.", "También revisamos las tendencias actuales en interfaces."],
+    [32, 34, "Detailed design then fleshes out and builds the choices from phase two.", "El diseño detallado concreta e implementa lo elegido en la etapa previa."],
+    [35, 36, "Now for an exercise that's crucial to crafting our remote:", "Ahora les pido algo clave para diseñar el nuevo control:"],
+    [37, 37, "Everyone will sketch their favorite animal up on the board.", "Cada uno va a dibujar su animal favorito en la pizarra."],
+    [38, 38, "How wonderfully inventive.", "Qué idea tan original."]
+  ]
+}

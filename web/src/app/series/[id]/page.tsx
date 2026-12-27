@@ -6,6 +6,7 @@ import { requirePageSession } from "@/lib/auth";
 import { withTimeout } from "@/lib/http";
 import { getVodMeta } from "@/lib/vod/service";
 import type { AddonMeta } from "@/lib/addons";
+import { genreEs } from "@/lib/vod/genres";
 
 export const dynamic = "force-dynamic";
 
@@ -69,7 +70,7 @@ export default async function SeriesDetailPage({ params }: { params: Promise<{ i
           videos.length > 0 ? `${videos.length} episodios` : null,
         ]}
         description={meta?.description ?? undefined}
-        tags={meta?.genres}
+        tags={meta?.genres?.map(genreEs)}
         credits={credits}
       >
         {first && (

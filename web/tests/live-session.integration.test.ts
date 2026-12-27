@@ -21,7 +21,7 @@ beforeAll(async () => {
       response.end("<!doctype html><html><body>Not a video</body></html>");
     }
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  await new Promise<void>((resolve) => server.listen(0, resolve));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
 
@@ -58,6 +58,20 @@ describe("live session source validation", () => {
   it("suggests retrying when the origin merely failed to answer", async () => {
     const session = await sessionFor("/unavailable");
     expect(session.notes.join(" ")).toMatch(/Reanalizar|momentáneo|no respondieron/i);
+  });
+
+  it("tags each copy with its server and alternates servers", async () => {
+    const local = base.replace("127.0.0.1", "[::1]");
+    // A fresh name per run: the store outlives the test process.
+    const name = `Canal Doble ${Date.now()}`;
+    await upsertLiveSource({ kind: "hls", name, url: `${base}/valid.m3u8` });
+    await upsertLiveSource({ kind: "hls", name, url: `${local}/valid.m3u8` });
+    const channel = (await getAllChannels()).find((item) => item.name === name);
+    if (!channel) throw new Error("Fixture channel missing");
+    const session = await buildLiveSession(channel.id);
+    const hosts = session.sources.map((source) => source.host);
+    expect(new Set(hosts)).toEqual(new Set(["127.0.0.1", "[::1]"]));
+    expect(hosts[0]).not.toBe(hosts[1]);
   });
 
   it("keeps verified HLS available", async () => {

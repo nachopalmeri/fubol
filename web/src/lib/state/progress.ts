@@ -48,7 +48,10 @@ export async function saveProgress(
     if (mine.length > MAX_PER_SCOPE) {
       const oldest = mine.sort((a, b) => a.updatedAt - b.updatedAt).slice(0, mine.length - MAX_PER_SCOPE);
       const drop = new Set(oldest.map((item) => `${item.type}:${item.id}:${item.episode ?? ""}`));
-      doc.progress = doc.progress.filter((item) => !drop.has(`${item.type}:${item.id}:${item.episode ?? ""}`));
+      // Only this viewer's rows: another viewer watching the same title keeps theirs.
+      doc.progress = doc.progress.filter(
+        (item) => item.scope !== scope || !drop.has(`${item.type}:${item.id}:${item.episode ?? ""}`),
+      );
     }
   });
 }

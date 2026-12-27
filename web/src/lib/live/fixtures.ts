@@ -1,4 +1,5 @@
 import { cacheGet, cacheSet } from "../cache";
+import { detectLanguage } from "./language";
 import { env } from "../env";
 import { getSetting } from "../state/settings";
 import { fetchJson, fetchText } from "../http";
@@ -38,8 +39,12 @@ export interface Fixture {
    * matches as live.
    */
   rawStatus?: string;
-  source: "thesportsdb" | "ics" | "channel";
+  source: "espn" | "thesportsdb" | "ics" | "channel";
   venue?: string;
+  homeLogo?: string;
+  awayLogo?: string;
+  /** Match minute while it is being played ("67'"), when the feed knows it. */
+  clock?: string;
   tv?: string[];
   score?: string;
   art?: string;
@@ -175,12 +180,32 @@ function fixtureFromTsdb(event: TsdbEvent): Fixture | null {
   };
 }
 
-async function fetchTsdbDay(date: string): Promise<Fixture[]> {
+// Several viewers can open the same schedule before the first response
+// populates the TTL cache. Share only that lookup, including its fallback.
+const pendingScores = new Map<string, Promise<Fixture[]>>();
+
+async function scoreboard(key: string, load: () => Promise<Fixture[]>): Promise<Fixture[]> {
+  const cached = cacheGet<Fixture[]>(key);
+  if (cached) return cached;
+  const pending = pendingScores.get(key);
+  if (pending) return structuredClone(await pending);
+  const request = load();
+  pendingScores.set(key, request);
+  try {
+    return await request;
+  } finally {
+    pendingScores.delete(key);
+  }
+}
+
+function fetchTsdbDay(date: string): Promise<Fixture[]> {
+  const cacheKey = `fixtures:tsdb:${date}`;
+  return scoreboard(cacheKey, () => loadTsdbDay(date, cacheKey));
+}
+
+async function loadTsdbDay(date: string, cacheKey: string): Promise<Fixture[]> {
   const key = process.env.SPORTSDB_KEY?.trim() || "123";
   const url = `https://www.thesportsdb.com/api/v1/json/${encodeURIComponent(key)}/eventsday.php?d=${date}&s=Soccer`;
-  const cacheKey = `fixtures:tsdb:${date}`;
-  const cached = cacheGet<Fixture[]>(cacheKey);
-  if (cached) return cached;
   try {
     const { data } = await fetchJson<{ events?: TsdbEvent[] | null }>(url, { timeoutMs: 12_000 });
     const fixtures = (data.events ?? [])
@@ -194,6 +219,179 @@ async function fetchTsdbDay(date: string): Promise<Fixture[]> {
     logger.warn("fixtures_failed", { date, stale: Boolean(stale), error });
     return stale ?? [];
   }
+}
+
+/* ------------------------------- ESPN ------------------------------- */
+
+/**
+ * ESPN's public scoreboard is free, needs no key, and lists every match of a
+ * league for a day with live status, score, crests and Spanish names. It
+ * replaced TheSportsDB as the main agenda: that free key returns three
+ * matches per day for the whole world, so Argentine football almost never
+ * showed up.
+ */
+const ESPN_AR_LEAGUES = [
+  "arg.1",
+  "arg.2",
+  "arg.copa",
+  "arg.supercopa",
+  "conmebol.libertadores",
+  "conmebol.sudamericana",
+  "conmebol.recopa",
+  "fifa.worldq.conmebol",
+  "fifa.world",
+];
+const ESPN_INTERNATIONAL_LEAGUES = [
+  "uefa.champions",
+  "uefa.europa",
+  "uefa.europa.conf",
+  "eng.1",
+  "esp.1",
+  "ita.1",
+  "ger.1",
+  "fra.1",
+  "eng.2",
+  "fifa.cwc",
+];
+
+interface EspnCompetitor {
+  homeAway?: "home" | "away";
+  score?: string;
+  team?: { displayName?: string; shortDisplayName?: string; logo?: string; logos?: Array<{ href?: string }> };
+}
+
+export interface EspnEvent {
+  id?: string;
+  date?: string;
+  name?: string;
+  status?: { type?: { state?: string; name?: string; completed?: boolean } };
+  competitions?: Array<{
+    venue?: { fullName?: string };
+    competitors?: EspnCompetitor[];
+    broadcasts?: Array<{ names?: string[] }>;
+    status?: { displayClock?: string; type?: { state?: string; name?: string; completed?: boolean } };
+  }>;
+}
+
+/** ESPN reports pre / in / post; the agenda speaks the TheSportsDB codes. */
+function espnRawStatus(type: { state?: string; name?: string; completed?: boolean } | undefined): string | undefined {
+  if (!type) return undefined;
+  if (/postpon|cancel|suspend|abandon|delay/i.test(type.name ?? "")) return "Postponed";
+  if (type.state === "post" || type.completed) return "FT";
+  if (type.state === "in") return "live";
+  if (type.state === "pre") return "NS";
+  return undefined;
+}
+
+export function fixtureFromEspn(event: EspnEvent, league: string): Fixture | null {
+  const competition = event.competitions?.[0];
+  const kickoff = event.date ? Date.parse(event.date) : NaN;
+  if (!competition || Number.isNaN(kickoff)) return null;
+  const home = competition.competitors?.find((team) => team.homeAway === "home");
+  const away = competition.competitors?.find((team) => team.homeAway === "away");
+  const homeName = home?.team?.displayName?.trim();
+  const awayName = away?.team?.displayName?.trim();
+  if (!homeName || !awayName) return null;
+  const rawStatus = espnRawStatus(competition.status?.type ?? event.status?.type);
+  const started = rawStatus === "live" || rawStatus === "FT";
+  const tv = (competition.broadcasts ?? []).flatMap((item) => item.names ?? []).filter(Boolean);
+  return {
+    id: `espn:${event.id ?? `${homeName}-${awayName}-${kickoff}`}`,
+    title: `${homeName} vs ${awayName}`,
+    home: homeName,
+    away: awayName,
+    league,
+    kickoff,
+    status: statusFor(kickoff, rawStatus, Date.now(), league),
+    rawStatus,
+    source: "espn",
+    venue: competition.venue?.fullName || undefined,
+    tv: tv.length ? tv : undefined,
+    score: started && home?.score != null && away?.score != null ? `${home.score}-${away.score}` : undefined,
+    homeLogo: home?.team?.logo || teamLogo(home),
+    awayLogo: away?.team?.logo || teamLogo(away),
+    clock: rawStatus === "live" ? competition.status?.displayClock || undefined : undefined,
+  };
+}
+
+function teamLogo(competitor: EspnCompetitor | undefined): string | undefined {
+  return competitor?.team?.logos?.[0]?.href || undefined;
+}
+
+/**
+ * The family's clubs, as ESPN team ids. River (16) by default; FUBOL_TEAMS
+ * takes a comma-separated list ("16,5" adds Boca).
+ */
+function favoriteTeamIds(): string[] {
+  const raw = process.env.FUBOL_TEAMS?.trim() || "16";
+  return raw.split(",").map((id) => id.trim()).filter((id) => /^\d+$/.test(id));
+}
+
+/**
+ * Next (or current) match of each favourite club, from ESPN's team schedule.
+ * The agenda only looks two days ahead; River's next match is usually on the
+ * weekend, so it gets its own lookup.
+ */
+export async function getFavoriteFixtures(): Promise<Fixture[]> {
+  const results = await Promise.all(
+    favoriteTeamIds().map(async (id) => {
+      const cacheKey = `fixtures:espn:team:${id}`;
+      const cached = cacheGet<Fixture | null>(cacheKey);
+      if (cached !== undefined) return cached;
+      const url = `https://site.api.espn.com/apis/site/v2/sports/soccer/arg.1/teams/${id}/schedule?fixture=true&lang=es&region=ar`;
+      try {
+        const { data } = await fetchJson<{ events?: Array<EspnEvent & { league?: { name?: string } }> }>(url, {
+          timeoutMs: 8_000,
+        });
+        const next =
+          (data.events ?? [])
+            .map((event) => fixtureFromEspn(event, event.league?.name?.trim() || "Fútbol"))
+            .filter((fixture): fixture is Fixture => fixture !== null)
+            .filter((fixture) => fixture.status !== "finished")
+            .sort((a, b) => a.kickoff - b.kickoff)[0] ?? null;
+        cacheSet(cacheKey, next, 10 * 60_000);
+        return next;
+      } catch (error) {
+        logger.warn("fixtures_team_failed", { id, error });
+        return null;
+      }
+    }),
+  );
+  return results.filter((fixture): fixture is Fixture => fixture !== null);
+}
+
+function fetchEspnLeagueDay(slug: string, date: string): Promise<Fixture[]> {
+  const day = date.replaceAll("-", "");
+  const cacheKey = `fixtures:espn:${slug}:${day}`;
+  return scoreboard(cacheKey, () => loadEspnLeagueDay(slug, date, cacheKey));
+}
+
+async function loadEspnLeagueDay(slug: string, date: string, cacheKey: string): Promise<Fixture[]> {
+  const day = date.replaceAll("-", "");
+  const url = `https://site.api.espn.com/apis/site/v2/sports/soccer/${slug}/scoreboard?dates=${day}&lang=es&region=ar`;
+  try {
+    const { data } = await fetchJson<{ leagues?: Array<{ name?: string }>; events?: EspnEvent[] }>(url, {
+      timeoutMs: 10_000,
+    });
+    const league = data.leagues?.[0]?.name?.trim() || "Fútbol";
+    const fixtures = (data.events ?? [])
+      .map((event) => fixtureFromEspn(event, league))
+      .filter((fixture): fixture is Fixture => fixture !== null);
+    cacheSet(cacheKey, fixtures, 5 * 60_000);
+    cacheSet(`${cacheKey}:stale`, fixtures, 7 * 86_400_000);
+    return fixtures;
+  } catch (error) {
+    const stale = cacheGet<Fixture[]>(`${cacheKey}:stale`);
+    logger.warn("fixtures_espn_failed", { slug, date, stale: Boolean(stale), error });
+    return stale ?? [];
+  }
+}
+
+async function fetchEspnDay(date: string): Promise<Fixture[]> {
+  const includeInternational = process.env.FUBOL_INCLUDE_INTERNATIONAL !== "0";
+  const slugs = includeInternational ? [...ESPN_AR_LEAGUES, ...ESPN_INTERNATIONAL_LEAGUES] : ESPN_AR_LEAGUES;
+  const days = await Promise.all(slugs.map((slug) => fetchEspnLeagueDay(slug, date)));
+  return days.flat();
 }
 
 /* ------------------------------- ICS ------------------------------- */
@@ -342,7 +540,14 @@ const FOOTBALL_GROUP = /f[uú]tbol|football|soccer|calcio|liga|premier|libertado
 
 /** Groups that name a different sport outright. */
 const OTHER_SPORT_GROUP =
-  /\b(nfl|nba|nhl|mlb|rugby|tennis|golf|cricket|boxing|ufc|mma|motogp|f1|formula|basket|hockey|baseball|american football)\b/i;
+  /\b(nfl|nba|nhl|mlb|ncaa[a-z]*|rugby|tennis|golf|cricket|boxing|fight|ufc|mma|motogp|motor ?sports?|f1|formula|basket(ball)?|hockey|baseball|american football|darts|afl|snooker|cycling|nascar|wwe)\b/i;
+
+/** Catch-all groups that mix every sport ("Today", "Live Now"). */
+const GENERIC_GROUP = /^(today|hoy|live now|en vivo|live|events?|eventos|canales|addon|all|todos)$/i;
+
+export function groupIsOtherSport(group: string | undefined): boolean {
+  return Boolean(group && OTHER_SPORT_GROUP.test(group));
+}
 
 export function groupIsFootball(group: string | undefined): boolean {
   if (!group) return false;
@@ -403,6 +608,94 @@ function cleanMatchName(name: string): string {
     .trim();
 }
 
+/** Catalog groups are English catch-alls; the agenda reads in Spanish. */
+export function leagueLabel(group: string | undefined): string {
+  const value = group?.trim();
+  if (!value || GENERIC_GROUP.test(value) || /^(football|soccer|f[uú]tbol)$/i.test(value)) return "Fútbol";
+  return value;
+}
+
+/**
+ * Words every other club carries. Matching on them paired "Swansea City" with
+ * "Birmingham City" and offered the wrong match's channel.
+ */
+const GENERIC_TEAM_WORDS = new Set([
+  "fc", "cf", "sc", "ac", "afc", "cd", "ca", "club", "city", "united", "athletic", "atletico", "sporting",
+  "real", "rovers", "wanderers", "town", "county", "state", "deportivo", "de", "del", "la", "el", "los",
+  "las", "and", "the", "fk", "sk", "sv", "vfb", "vfl", "us", "as", "ss", "rc", "rcd", "racing",
+  "juniors", "central", "union", "san", "santa", "saint", "st", "plate", "esporte", "clube", "albion",
+  "hotspur", "olympique", "inter", "internacional", "dynamo", "dinamo", "red", "bull",
+]);
+
+type Opponents = Pick<Fixture, "home" | "away">;
+
+/**
+ * Spanish names the agenda uses for European clubs, mapped to the names the
+ * channel lists carry. Without them "Como vs Bolonia" showed no signal while
+ * "Como vs Bologna" was on air.
+ */
+const TEAM_ALIASES: Record<string, string> = {
+  brujas: "brugge", bolonia: "bologna", napoles: "napoli", genova: "genoa", venecia: "venezia",
+  florencia: "fiorentina", turin: "torino", marsella: "marseille", niza: "nice", burdeos: "bordeaux",
+  estrasburgo: "strasbourg", munich: "munchen", hamburgo: "hamburg", colonia: "koln",
+  friburgo: "freiburg", maguncia: "mainz", francfort: "frankfurt", wolfsburgo: "wolfsburg",
+  augsburgo: "augsburg", gante: "gent", amberes: "antwerp", oporto: "porto", lisboa: "lisbon",
+  "estrella roja": "crvena zvezda", copenhague: "copenhagen", praga: "praha",
+};
+const ALIAS_PATTERN = new RegExp(`\\b(${Object.keys(TEAM_ALIASES).join("|")})\\b`, "g");
+
+function prepareTeam(team: string) {
+  const name = normalizeChannelName(team);
+  return {
+    name,
+    local: name.replace(ALIAS_PATTERN, (word) => TEAM_ALIASES[word] ?? word),
+    words: name.split(" ").filter((token) => token.length >= 4 && !GENERIC_TEAM_WORDS.has(token)),
+  };
+}
+
+type Team = ReturnType<typeof prepareTeam>;
+type Pair = { home: Team; away: Team };
+
+function preparePair({ home, away }: Opponents): Pair {
+  return { home: prepareTeam(home), away: prepareTeam(away) };
+}
+
+function sameOpponents(a: Pair, b: Pair): boolean {
+  return (teamsMatch(a.home, b.home) && teamsMatch(a.away, b.away)) ||
+    (teamsMatch(a.home, b.away) && teamsMatch(a.away, b.home));
+}
+
+/** Loose same-club check: "River Plate" ~ "CA River Plate", "Feyenoord" ~ "Feyenoord Rotterdam". */
+export function sameTeam(a: string, b: string): boolean {
+  return teamsMatch(prepareTeam(a), prepareTeam(b));
+}
+
+function teamsMatch(a: Team, b: Team): boolean {
+  const left = a.local;
+  const right = b.local;
+  if (!left || !right) return false;
+  if (left === right || ` ${left} `.includes(` ${right} `) || ` ${right} `.includes(` ${left} `)) return true;
+  return b.words.some((token) => a.words.includes(token));
+}
+
+/** "Arsenal vs Bournemouth · RoxieStreams" → its two sides, or null. */
+export function opponentsFromName(name: string): Opponents | null {
+  const base = cleanMatchName(name.split(/\s+[·|]\s+/)[0] ?? name);
+  if (!looksLikeMatchName(base)) return null;
+  const [home = "", away = ""] = base.split(VERSUS);
+  return { home: home.trim(), away: away.trim() };
+}
+
+/**
+ * Two channel names for the same match, across providers that spell the
+ * clubs differently ("Brighton & Hove Albion vs Everton" ~ "Brighton vs Everton").
+ */
+export function sameMatchName(a: string, b: string): boolean {
+  const left = opponentsFromName(a);
+  const right = opponentsFromName(b);
+  return Boolean(left && right && sameOpponents(preparePair(left), preparePair(right)));
+}
+
 /**
  * Builds agenda entries from live channels that name a specific match. These
  * carry no kickoff time from the provider, so they are treated as in progress:
@@ -411,12 +704,24 @@ function cleanMatchName(name: string): string {
 export function fixturesFromChannels(channels: Channel[], now = Date.now()): Fixture[] {
   const out: Fixture[] = [];
   const seen = new Set<string>();
+  // Catalogs list the same event twice: once in a catch-all group ("Today",
+  // "Live Now") and once under its sport ("Basketball"). The sport-specific
+  // listing tells what a catch-all entry really is, so college basketball no
+  // longer shows up in a football agenda just because it sat under "Today".
+  const specificGroup = new Map<string, string>();
+  for (const channel of channels) {
+    if (channel.group && !GENERIC_GROUP.test(channel.group.trim())) {
+      specificGroup.set(normalizeChannelName(cleanMatchName(channel.name ?? "")), channel.group);
+    }
+  }
   for (const channel of channels) {
     const name = cleanMatchName(channel.name ?? "");
     if (!looksLikeMatchName(name)) continue;
+    const group = specificGroup.get(normalizeChannelName(name)) ?? channel.group;
+    if (groupIsOtherSport(group)) continue;
     // A football-named group is enough on its own; a mixed catalog has to get
     // past the other-sport check on the match name.
-    if (!groupIsFootball(channel.group) && nameLooksLikeOtherSport(name)) continue;
+    if (!groupIsFootball(group) && nameLooksLikeOtherSport(name)) continue;
     const [rawHome = "", rawAway = ""] = name.split(VERSUS);
     const home = rawHome.trim();
     const away = rawAway.trim();
@@ -428,7 +733,7 @@ export function fixturesFromChannels(channels: Channel[], now = Date.now()): Fix
       title: `${home} vs ${away}`,
       home,
       away,
-      league: channel.group && !/^(live now|canales|addon)$/i.test(channel.group) ? channel.group : "Fútbol",
+      league: leagueLabel(group),
       kickoff: now,
       status: "live",
       rawStatus: "live",
@@ -441,28 +746,37 @@ export function fixturesFromChannels(channels: Channel[], now = Date.now()): Fix
 /* ---------------------------- Public API ---------------------------- */
 
 /** A scheduled entry beats a channel-derived one: it knows the real kickoff. */
-const SOURCE_RANK: Record<Fixture["source"], number> = { thesportsdb: 0, ics: 1, channel: 2 };
+const SOURCE_RANK: Record<Fixture["source"], number> = { espn: 0, thesportsdb: 1, ics: 2, channel: 3 };
 
 function dedupe(fixtures: Fixture[]): Fixture[] {
-  const seen = new Map<string, Fixture>();
+  const seen = new Map<string, { fixture: Fixture; pair: Pair }>();
   // Team names alone, so the same match arriving from a calendar and from a
   // live channel collapses into one entry even though only one of them knows
   // the kickoff time.
   for (const fixture of [...fixtures].sort(
     (a, b) => SOURCE_RANK[a.source] - SOURCE_RANK[b.source] || a.kickoff - b.kickoff,
   )) {
-    const key = `${normalizeChannelName(fixture.home)}|${normalizeChannelName(fixture.away)}`;
-    const existing = seen.get(key);
+    const pair = preparePair(fixture);
+    const key = `${pair.home.name}|${pair.away.name}`;
+    // Feeds spell clubs differently ("Feyenoord" / "Feyenoord Rotterdam"), so
+    // an exact key misses; fall back to the same two clubs within a day.
+    const existing =
+      seen.get(key) ??
+      [...seen.values()].find(
+        (other) =>
+          Math.abs(other.fixture.kickoff - fixture.kickoff) <= DAY_MS &&
+          sameOpponents(other.pair, pair),
+      );
     if (!existing) {
-      seen.set(key, fixture);
+      seen.set(key, { fixture, pair });
       continue;
     }
     // Same teams more than a day apart is a different leg, not a duplicate.
-    if (Math.abs(existing.kickoff - fixture.kickoff) > DAY_MS) {
-      seen.set(`${key}|${Math.round(fixture.kickoff / DAY_MS)}`, fixture);
+    if (Math.abs(existing.fixture.kickoff - fixture.kickoff) > DAY_MS) {
+      seen.set(`${key}|${Math.round(fixture.kickoff / DAY_MS)}`, { fixture, pair });
     }
   }
-  return [...seen.values()].sort((a, b) => a.kickoff - b.kickoff);
+  return Array.from(seen.values(), (entry) => entry.fixture).sort((a, b) => a.kickoff - b.kickoff);
 }
 
 export async function getFixtures(
@@ -476,12 +790,13 @@ export async function getFixtures(
   for (let offset = -daysBack; offset <= daysForward; offset++) {
     dates.add(dateKeyInTz(new Date(now + offset * DAY_MS), timeZone));
   }
-  const [tsdb, ics] = await Promise.all([
+  const [espn, tsdb, ics] = await Promise.all([
+    Promise.all([...dates].map((date) => fetchEspnDay(date))),
     Promise.all([...dates].map((date) => fetchTsdbDay(date))),
     fetchIcsFixtures(),
   ]);
   const fromChannels = options.channels ? fixturesFromChannels(options.channels, now) : [];
-  return dedupe([...tsdb.flat(), ...ics, ...fromChannels]);
+  return dedupe([...espn.flat(), ...tsdb.flat(), ...ics, ...fromChannels]);
 }
 
 /**
@@ -539,6 +854,7 @@ function inferredBroadcasters(fixture: Fixture, channels: Channel[]): Channel[] 
   if (!ARGENTINE.test(fixture.league) && !CUPS.test(fixture.league)) return [];
   const ranked = channels
     .filter((channel) => /argentin/i.test(`${channel.group ?? ""} ${channel.name ?? ""}`))
+    .filter((channel) => !VERSUS.test(channel.name))
     .map((channel) => {
       const name = normalizeChannelName(channel.name);
       const hit = AR_BROADCASTERS.find((candidate) => candidate.pattern.test(name));
@@ -549,33 +865,58 @@ function inferredBroadcasters(fixture: Fixture, channels: Channel[]): Channel[] 
   return ranked.slice(0, 3).map((entry) => entry.channel);
 }
 
-/** Matches a fixture to configured channels using team names and TV station. */
+function prepareChannel(channel: Channel) {
+  const name = normalizeChannelName(channel.name);
+  const bonus = spanishBonus(channel);
+  const event = cleanMatchName(channel.name);
+  if (/\s(?:vs?\.?|x)\s/i.test(event) || looksLikeMatchName(event)) {
+    const [home = "", away = ""] = event.split(VERSUS);
+    return { channel, name, bonus, pair: preparePair({ home, away }) };
+  }
+  return { channel, name, bonus, words: name.split(" ") };
+}
+
+/** Prepare a catalog once per agenda. A refreshed index gets a new matcher. */
+export function createFixtureMatcher(channels: Channel[]) {
+  const prepared = channels.map(prepareChannel);
+  return (fixture: Fixture) => matchPrepared(fixture, channels, prepared);
+}
+
 export function matchFixtureChannels(fixture: Fixture, channels: Channel[]): FixtureMatch {
-  const teams = [fixture.home, fixture.away]
-    .map((team) => normalizeChannelName(team))
-    .filter((team) => team.length >= 3);
+  return createFixtureMatcher(channels)(fixture);
+}
+
+function matchPrepared(fixture: Fixture, channels: Channel[], prepared: ReturnType<typeof prepareChannel>[]): FixtureMatch {
+  const teams = preparePair(fixture);
   const stationTokens = (fixture.tv ?? [])
     .map((station) => normalizeChannelName(station))
-    .filter(Boolean);
+    .filter(Boolean)
+    .map((station) => ({
+      station,
+      tokens: station.split(" ").filter((token) => token.length >= 3 && !/^(sports?|deportes|futbol|football|tv|live|hd)$/.test(token)),
+    }));
 
-  const scored = channels.map((channel) => {
-    const name = normalizeChannelName(channel.name);
+  const scored = prepared.map((entry) => {
+    const { name, pair, words } = entry;
+    if (!name) return { entry, score: 0 };
+    // An explicit event outranks a station. TV metadata must never rescue
+    // another match that happens to share a club or broadcaster.
+    if (pair) return { entry, score: sameOpponents(pair, teams) ? 90 : 0 };
     let score = 0;
-    for (const team of teams) {
-      if (name.includes(team)) score += 45;
-      else {
-        const tokens = team.split(" ").filter((token) => token.length >= 4);
-        if (tokens.some((token) => name.includes(token))) score += 18;
-      }
+    for (const { name: team, words: teamWords } of [teams.home, teams.away]) {
+      if (team.length >= 3 && ` ${name} `.includes(` ${team} `)) score += 45;
+      else if (teamWords.some((token) => words.includes(token))) score += 18;
     }
-    for (const station of stationTokens) {
-      if (station && (name.includes(station) || station.includes(name))) score += 55;
-      else {
-        const tokens = station.split(" ").filter((token) => token.length >= 3 && !/^(sports?|deportes|futbol|football|tv|live|hd)$/.test(token));
-        if (tokens.some((token) => name.includes(token))) score += 30;
+    // A channel can match several broadcast listings. Count only the strongest one.
+    let stationScore = 0;
+    for (const { station, tokens } of stationTokens) {
+      if (name.includes(station) || station.includes(name)) {
+        stationScore = 55;
+        break;
       }
+      if (tokens.some((token) => name.includes(token))) stationScore = 30;
     }
-    return { channel, score };
+    return { entry, score: score + stationScore };
   });
 
   // La misma señal suele venir de dos fuentes con el mismo nombre ("ESPN HD"
@@ -584,15 +925,16 @@ export function matchFixtureChannels(fixture: Fixture, channels: Channel[]): Fix
   const seenNames = new Set<string>();
   const channelsForFixture = scored
     .filter((entry) => entry.score > 0)
-    .sort((a, b) => b.score - a.score)
-    .filter((entry) => {
-      const name = normalizeChannelName(entry.channel.name);
+    // Spanish narration breaks ties and close calls in the order shown; it
+    // never adds a channel or changes how sure the match is.
+    .sort((a, b) => b.score + b.entry.bonus - (a.score + a.entry.bonus))
+    .filter(({ entry: { name } }) => {
       if (seenNames.has(name)) return false;
       seenNames.add(name);
       return true;
     })
     .slice(0, 8)
-    .map((entry) => entry.channel);
+    .map(({ entry }) => entry.channel);
 
   const best = scored.reduce((max, entry) => Math.max(max, entry.score), 0);
   if (best === 0) {
@@ -624,3 +966,7 @@ export function formatKickoffTime(kickoff: number, locale = "es-AR", timeZone = 
 }
 
 export { dateKeyInTz, statusFor, parseIcs, parseIcsDate };
+
+function spanishBonus(channel: Channel): number {
+  return detectLanguage(channel.name, channel.group, channel.sourceName) === "es" ? 10 : 0;
+}

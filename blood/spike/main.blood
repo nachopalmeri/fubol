@@ -1,0 +1,8 @@
+@export("fubol_time")
+pub fn time(position: i32, delay: i32) -> i32 {
+    if position < delay { 0 } else { position - delay }
+}
+
+test "delayed subtitles" {
+    assert time(1200, 500) == 700
+}

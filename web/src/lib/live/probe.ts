@@ -2,6 +2,7 @@ import { recordCheck } from "../metrics";
 import { fetchText, fetchUpstream, detectGate, readTextLimited, looksLikePlaylist, UpstreamError } from "../http";
 import { sanitizeUrl } from "../crypto";
 import { parseHlsPlaylist, selectVariant } from "./playlist";
+import { audioLanguages } from "./language";
 import { failureCount, scoreProbe } from "./rank";
 import type { ProbeResult } from "./types";
 
@@ -88,6 +89,7 @@ export async function probeSource(url: string, options: ProbeOptions = {}): Prom
       // the master's STREAM-INF. Remember it before descending, otherwise
       // every multi-variant source reports an unknown resolution.
       let variantHeight: number | null = null;
+      const audioLangs = playlist.isMaster ? audioLanguages(text) : [];
       if (playlist.isMaster) {
         const variant = selectVariant(playlist.variants, 1080);
         if (variant) {
@@ -122,6 +124,7 @@ export async function probeSource(url: string, options: ProbeOptions = {}): Prom
         height: playlist.height ?? variantHeight,
         bitrate: playlist.bitrate,
         checkedAt: now,
+        ...(audioLangs.length ? { audioLangs } : {}),
       };
       base.score = scoreProbe(base, failureCount(url));
       return finalize(base, status);

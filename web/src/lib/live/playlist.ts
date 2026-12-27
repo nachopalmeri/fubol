@@ -259,14 +259,16 @@ export function selectVariant(variants: HlsVariant[], maxHeight = 1080): HlsVari
 }
 
 /**
- * Rewrites every resource reference so the browser never talks to the origin
- * directly: segments, keys, init maps, renditions and LL-HLS parts.
+ * Rewrites every resource reference to go through the proxy: segments, keys,
+ * init maps, renditions and LL-HLS parts. `role` tells the caller which lines
+ * are media segments, so it can also offer the browser a direct address.
  */
 export function rewritePlaylist(
   text: string,
   baseUrl: string,
-  mapUrl: (absolute: string) => string,
+  mapUrl: (absolute: string, role: "media" | "playlist" | "tag") => string,
 ): string {
+  const isMaster = /#EXT-X-STREAM-INF/i.test(text);
   return text
     .replace(/\r/g, "")
     .split("\n")
@@ -275,10 +277,12 @@ export function rewritePlaylist(
       if (!trimmed) return line;
       if (trimmed.startsWith("#")) {
         return line.replace(/URI="([^"]+)"/g, (_match, uri: string) => {
-          return `URI="${mapUrl(resolveUri(uri, baseUrl))}"`;
+          return `URI="${mapUrl(resolveUri(uri, baseUrl), "tag")}"`;
         });
       }
-      return mapUrl(resolveUri(trimmed, baseUrl));
+      const absolute = resolveUri(trimmed, baseUrl);
+      const playlist = isMaster || /\.m3u8?($|\?)/i.test(new URL(absolute, baseUrl).pathname);
+      return mapUrl(absolute, playlist ? "playlist" : "media");
     })
     .join("\n");
 }

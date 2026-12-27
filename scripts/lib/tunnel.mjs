@@ -44,7 +44,27 @@ export function stopTunnelsFor(port) {
  * proceso detrás muere con la consola y deja a la app apuntando a una
  * dirección muerta.
  */
-export async function startQuickTunnel(port, { detach = false, timeoutMs = 120_000 } = {}) {
+export async function startQuickTunnel(port, options = {}) {
+  // Cloudflare rechaza a veces un túnel rápido pedido a los pocos minutos de
+  // otro (el proceso sale con código 1). Un solo intento dejaba a la app sin
+  // resolver hasta que alguien volvía a correr el lanzador.
+  const attempts = options.attempts ?? 4;
+  let lastError;
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    try {
+      return await openQuickTunnel(port, options);
+    } catch (error) {
+      lastError = error;
+      if (attempt < attempts) {
+        console.log(`· el túnel no abrió (${error.message}); reintento ${attempt + 1} de ${attempts}…`);
+        await new Promise((resolve) => setTimeout(resolve, 8000 * attempt));
+      }
+    }
+  }
+  throw lastError;
+}
+
+async function openQuickTunnel(port, { detach = false, timeoutMs = 120_000 } = {}) {
   if (!fs.existsSync(CLOUDFLARED)) {
     throw new Error(
       `falta cloudflared. Descargalo de https://github.com/cloudflare/cloudflared/releases a ${CLOUDFLARED}`,
@@ -82,7 +102,16 @@ export async function startQuickTunnel(port, { detach = false, timeoutMs = 120_0
     child.stderr.on("data", onData);
     child.stdout.on("data", onData);
     child.on("error", fail);
-    child.on("exit", (code) => fail(new Error(`el túnel terminó con código ${code}`)));
+    child.on("exit", (code) => {
+      // Lo último que dijo cloudflared es la causa; el código solo no alcanza.
+      const said = buffer
+        .split(/\r?\n/)
+        .filter((line) => /ERR|error|failed|429|Too Many/i.test(line))
+        .slice(-2)
+        .join(" | ")
+        .slice(0, 300);
+      fail(new Error(`el túnel terminó con código ${code}${said ? `: ${said}` : ""}`));
+    });
   });
   if (detach) {
     child.unref();

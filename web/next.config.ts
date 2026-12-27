@@ -41,7 +41,9 @@ const nextConfig: NextConfig = {
       "style-src 'self' 'unsafe-inline'",
       "img-src 'self' data: blob: https: http:",
       "media-src 'self' blob: data:",
-      "connect-src 'self' blob: data:",
+      // https: so the player can fetch live segments straight from the CDN
+      // (src/lib/live/direct-loader.ts); hosts rotate, so no fixed list.
+      "connect-src 'self' blob: data: https:",
       "font-src 'self' data:",
     ].join("; ");
 

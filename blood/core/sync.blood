@@ -1,0 +1,385 @@
+// Automatic subtitle alignment: speech activity against cue intervals.
+// Time unit inside this file is one 10 ms frame.
+
+// One loudness byte per 10 ms of 16 kHz mono s16le, about 0.5 dB per step.
+// A sum of four samples minus the four before it keeps the voice band and
+// drops rumble, DC and most hiss before measuring.
+@export("fubol_levels")
+pub fn levels(pcm: [u8], mut output: [u8]) -> i32 {
+    let frames = pcm.len() / 320
+    if frames > output.len() { return -1 }
+    let past: Vec<i64> = Vec.filled<i64>(8, 0)
+    let near: i64 = 0
+    let far: i64 = 0
+    let at8: u64 = 0
+    for f in 0..frames {
+        let sum: u64 = 0
+        for n in 0..160 {
+            let at = f * 320 + n * 2
+            let raw = pcm[at].to_i64() + pcm[at + 1].to_i64() * 256
+            let x = if raw >= 32768 { raw - 65536 } else { raw }
+            near += x - past[(at8 + 4) % 8]
+            far += past[(at8 + 4) % 8] - past[at8]
+            past[at8] = x
+            at8 = (at8 + 1) % 8
+            let d = (near - far) / 4
+            sum += (d * d).to_u64()
+        }
+        output[f] = loudness(sum)
+    }
+    frames.to_i32()
+}
+
+priv fn loudness(sum: u64) -> u8 {
+    if sum < 8 { return 0 }
+    let v = sum
+    let k: u64 = 0
+    while v >= 16 {
+        v = v / 2
+        k += 1
+    }
+    // v is now 8..15, so (v - 8) is three fraction bits of the logarithm.
+    ((k + 3) * 6 + (v - 8) * 6 / 8).to_u8()
+}
+
+// Sparse on purpose: the track is SRT, VTT or ASS text, the answer is JSON.
+@export("fubol_sync")
+pub fn sync(levels: [u8], track: [u8], mut output: [u8]) -> i32 {
+    let text = std.text.from_utf8_slice(track) ?? ""
+    let result = std.json.encode(solve(levels, read_cues(text)))
+    if result.len() > output.len() { return -1 }
+    for i in 0..result.len() {
+        output[i] = result.byte(i)
+    }
+    result.len().to_i32()
+}
+
+@derive(std.Json)
+priv struct Segment {
+    from: i64,
+    offset: i64,
+}
+
+@derive(std.Json)
+priv struct Alignment {
+    status: str,
+    num: i64 = 1,
+    den: i64 = 1,
+    segments: Vec<Segment> = [],
+    quality: i64 = 0,
+    matched: i64 = 0,
+    onbeat: i64 = 0,
+    margin: i64 = 0,
+}
+
+// Right tracks lead by 60 or more on the fixtures, wrong ones by 1 or 2.
+const MIN_LEAD: i64 = 20
+
+priv struct Signal {
+    // Running sum of (speech - share of speech) * 1000.
+    mass: Vec<i64>,
+    // Bonus for a cue starting where somebody starts talking.
+    onset: Vec<i64>,
+    // Running count of speech frames.
+    count: Vec<i64>,
+}
+
+priv fn signal(levels: [u8]) -> Option<Signal> {
+    let n = levels.len()
+    if n < 500 || n > 1_500_000 { return .None }
+    let histogram: Vec<u64> = Vec.filled<u64>(256, 0)
+    for l in levels {
+        histogram[l.to_u64()] += 1
+    }
+    let low = percentile(histogram, n / 10)
+    let high = percentile(histogram, n * 95 / 100)
+    // Less than 8 dB between silence and speech: nothing to align against.
+    if high - low < 16 { return .None }
+    let threshold = low + (high - low) * 45 / 100
+    let speech: Vec<u8> = Vec.filled<u8>(n, 0)
+    for i in 0..n {
+        if levels[i].to_u64() > threshold { speech[i] = 1 }
+    }
+    close_runs(mut speech, 0, 20)
+    close_runs(mut speech, 1, 8)
+    let count: Vec<i64> = Vec.filled<i64>(n + 1, 0)
+    for i in 0..n {
+        count[i + 1] = count[i] + speech[i].to_i64()
+    }
+    let share = count[n] * 1000 / n.to_i64()
+    if share < 30 || share > 950 { return .None }
+    let mass: Vec<i64> = Vec.filled<i64>(n + 1, 0)
+    let onset: Vec<i64> = Vec.filled<i64>(n + 1, 0)
+    let quiet: u64 = 100
+    for i in 0..n {
+        mass[i + 1] = mass[i] + speech[i].to_i64() * 1000 - share
+        if speech[i] == 1 {
+            if quiet >= 25 {
+                for d in 0..41 {
+                    let shifted = i + d
+                    if shifted >= 20 && shifted - 20 <= n {
+                        let weight = 2000 - std.num.max(d.to_i64() - 20, 20 - d.to_i64()) * 100
+                        onset[shifted - 20] = std.num.max(onset[shifted - 20], weight)
+                    }
+                }
+            }
+            quiet = 0
+        } else {
+            quiet += 1
+        }
+    }
+    .Some(Signal { mass: move mass, onset: move onset, count: move count })
+}
+
+priv fn percentile(histogram: Vec<u64>, wanted: u64) -> u64 {
+    let seen: u64 = 0
+    for i in 0..256 {
+        seen += histogram[i]
+        if seen > wanted { return i }
+    }
+    255
+}
+
+// Flips runs of `value` shorter than `limit` frames that have the other value on both sides.
+priv fn close_runs(mut speech: Vec<u8>, value: u8, limit: u64) {
+    let start: u64 = 0
+    let n = speech.len()
+    for i in 0..n + 1 {
+        if i < n && speech[i] == speech[start] { continue }
+        if speech[start] == value && start > 0 && i < n && i - start < limit {
+            for k in start..i {
+                speech[k] = 1 - value
+            }
+        }
+        start = i
+    }
+}
+
+priv struct Span {
+    start: i64,
+    end: i64,
+}
+
+priv fn spans(cues: Vec<Cue>, num: i64, den: i64) -> Vec<Span> {
+    let out: Vec<Span> = []
+    for cue in cues {
+        out.push(Span { start: cue.start * num / den / 10, end: cue.end * num / den / 10 })
+    }
+    out
+}
+
+priv fn sample(move list: Vec<Span>, stride: u64) -> Vec<Span> {
+    if stride == 1 { return list }
+    let out: Vec<Span> = []
+    for i in 0..list.len() {
+        if i % stride == 0 { out.push(Span { start: list[i].start, end: list[i].end }) }
+    }
+    out
+}
+
+priv fn score(sig: Signal, span: Span, off: i64) -> i64 {
+    let last = sig.mass.len().to_i64() - 1
+    let a = std.num.clamp(span.start + off, 0, last).to_u64()
+    let b = std.num.clamp(span.end + off, 0, last).to_u64()
+    let start = span.start + off
+    let bonus = if start >= 0 && start <= last { sig.onset[start.to_u64()] * 15 } else { 0 }
+    sig.mass[b] - sig.mass[a] + bonus
+}
+
+priv fn total(sig: Signal, list: Vec<Span>, off: i64) -> i64 {
+    let sum: i64 = 0
+    for span in list {
+        sum += score(sig, span, off)
+    }
+    sum
+}
+
+priv struct Peak {
+    off: i64,
+    value: i64,
+}
+
+// Best constant shift within 90 s: every 5 frames, then every frame around it.
+priv fn peak(sig: Signal, list: Vec<Span>) -> Peak {
+    let best = Peak { off: 0, value: total(sig, list, 0) }
+    for k in 0..3601 {
+        let off = k.to_i64() * 5 - 9000
+        let value = total(sig, list, off)
+        if value > best.value { best = Peak { off: off, value: value } }
+    }
+    let coarse = best.off
+    for k in 0..11 {
+        let off = coarse + k.to_i64() - 5
+        let value = total(sig, list, off)
+        if value > best.value { best = Peak { off: off, value: value } }
+    }
+    best
+}
+
+// Piecewise-constant shifts: a new shift costs `penalty`, so it only appears
+// where an edit of the video really moved a run of lines.
+priv fn pieces(sig: Signal, list: Vec<Span>, penalty: i64) -> Vec<i64> {
+    let width: u64 = 3601
+    let rows = list.len()
+    let jumped: Vec<u8> = Vec.filled<u8>(rows * width, 0)
+    let from: Vec<u64> = Vec.filled<u64>(rows, 0)
+    let dp: Vec<i64> = Vec.filled<i64>(width, 0)
+    for i in 0..rows {
+        let top: u64 = 0
+        for o in 1..width {
+            if dp[o] > dp[top] { top = o }
+        }
+        from[i] = top
+        let entry = dp[top] - penalty
+        for o in 0..width {
+            let keep = dp[o]
+            if i > 0 && entry > keep {
+                jumped[i * width + o] = 1
+                dp[o] = entry
+            }
+            dp[o] += score(sig, list[i], o.to_i64() * 5 - 9000)
+        }
+    }
+    let at: u64 = 0
+    for o in 1..width {
+        if dp[o] > dp[at] { at = o }
+    }
+    let chosen: Vec<i64> = Vec.filled<i64>(rows, 0)
+    for back in 0..rows {
+        let i = rows - 1 - back
+        chosen[i] = at.to_i64() * 5 - 9000
+        if jumped[i * width + at] == 1 { at = from[i] }
+    }
+    chosen
+}
+
+priv fn solve(levels: [u8], cues: Vec<Cue>) -> Alignment {
+    if cues.len() < 8 { return Alignment { status: "too-few-lines" } }
+    if cues.len() > 2500 { return Alignment { status: "too-many-lines" } }
+    let sig = match signal(levels) {
+        .Some(found) => found,
+        .None => return Alignment { status: "no-speech" },
+    }
+    // Frame-rate pairs seen in practice: 23.976, 24 and 25 fps.
+    let nums: Vec<i64> = [1, 25000, 23976, 25000, 24000, 24000, 23976]
+    let dens: Vec<i64> = [1, 23976, 25000, 24000, 25000, 23976, 24000]
+    // A frame-rate mismatch shows just as well on a few hundred lines.
+    let stride = cues.len() / 300 + 1
+    let ratio: u64 = 0
+    let best = peak(sig, sample(move spans(cues, 1, 1), stride))
+    for r in 1..nums.len() {
+        let found = peak(sig, sample(move spans(cues, nums[r], dens[r]), stride))
+        // A rescale has to explain clearly more than a plain shift.
+        if found.value > best.value + std.num.max(best.value, 0) / 25 {
+            best = found
+            ratio = r
+        }
+    }
+    let list = spans(cues, nums[ratio], dens[ratio])
+    let length: i64 = 0
+    for span in list {
+        length += span.end - span.start
+    }
+    let chosen = pieces(sig, list, length * 1400 / list.len().to_i64())
+    let segments: Vec<Segment> = []
+    let first: u64 = 0
+    for i in 1..list.len() + 1 {
+        if i < list.len() && chosen[i] >= chosen[first] - 25 && chosen[i] <= chosen[first] + 25 { continue }
+        let run = list.slice(first, i)
+        let off = refine(sig, run, chosen[first])
+        segments.push(Segment { from: first.to_i64(), offset: off * 10 })
+        first = i
+    }
+    judge(sig, list, move segments, nums[ratio], dens[ratio])
+}
+
+priv fn refine(sig: Signal, list: Vec<Span>, around: i64) -> i64 {
+    let best = Peak { off: around, value: total(sig, list, around) }
+    for k in 0..31 {
+        let off = around + k.to_i64() - 15
+        let value = total(sig, list, off)
+        if value > best.value { best = Peak { off: off, value: value } }
+    }
+    best.off
+}
+
+// How much the chosen shift beats the best one at least 2 s away, in percent.
+priv fn lead(sig: Signal, list: Vec<Span>, chosen: i64) -> i64 {
+    let value = total(sig, list, chosen)
+    if value <= 0 { return 0 }
+    let second: i64 = 0
+    for k in 0..1801 {
+        let off = k.to_i64() * 10 - 9000
+        if off > chosen - 200 && off < chosen + 200 { continue }
+        second = std.num.max(second, total(sig, list, off))
+    }
+    (value - second) * 100 / value
+}
+
+// Refuses to answer unless, in every run of lines on its own, most lines land on
+// speech, most start where someone starts talking, and no other shift comes close.
+priv fn judge(sig: Signal, list: Vec<Span>, move segments: Vec<Segment>, num: i64, den: i64) -> Alignment {
+    let last = sig.count.len().to_i64() - 1
+    let inside: i64 = 0
+    let length: i64 = 0
+    let good: i64 = 0
+    let beats: i64 = 0
+    let margin: i64 = 100
+    let sound = true
+    for p in 0..segments.len() {
+        let from = segments[p].from.to_u64()
+        let until = if p + 1 < segments.len() { segments[p + 1].from.to_u64() } else { list.len() }
+        let off = segments[p].offset / 10
+        let lines = (until - from).to_i64()
+        let hits: i64 = 0
+        let starts: i64 = 0
+        for i in from..until {
+            let a = std.num.clamp(list[i].start + off, 0, last).to_u64()
+            let b = std.num.clamp(list[i].end + off, 0, last).to_u64()
+            let spoken = sig.count[b] - sig.count[a]
+            let size = std.num.max(list[i].end - list[i].start, 1)
+            inside += spoken
+            length += size
+            if spoken * 100 >= size * 45 { hits += 1 }
+            let begin = list[i].start + off
+            if begin >= 0 && begin <= last && sig.onset[begin.to_u64()] >= 500 { starts += 1 }
+        }
+        good += hits
+        beats += starts
+        let ahead = lead(sig, list.slice(from, until), off)
+        margin = std.num.min(margin, ahead)
+        // A real edit moves long runs of lines; a short run means a forced fit.
+        if segments.len() > 1 && lines < 6 { sound = false }
+        if hits * 100 < lines * 70 || starts * 100 < lines * 55 || ahead < MIN_LEAD { sound = false }
+    }
+    let total_speech = sig.count[sig.count.len() - 1]
+    let outside = std.num.max(last - length, 1)
+    let quality = inside * 100 / std.num.max(length, 1) - std.num.max(total_speech - inside, 0) * 100 / outside
+    let matched = good * 100 / list.len().to_i64()
+    let onbeat = beats * 100 / list.len().to_i64()
+    let status = if sound && segments.len() <= 6 && quality >= 40 && matched >= 80 && onbeat >= 60 { "ok" } else { "low-confidence" }
+    Alignment { status: status, num: num, den: den, segments: move segments, quality: quality, matched: matched, onbeat: onbeat, margin: margin }
+}
+
+// Applies a stored alignment to a track.
+priv fn retime(text: str, num: i64, den: i64, segments: str) -> Vec<Cue> {
+    let parts = std.json.decode<Vec<Segment>>(segments) ?? []
+    let cues = read_cues(text)
+    if parts.is_empty() || num < 23000 && num != 1 || num > 26000 || den < 1 || den > 26000 { return cues }
+    let out: Vec<Cue> = []
+    let part: u64 = 0
+    for i in 0..cues.len() {
+        if part + 1 < parts.len() && parts[part + 1].from <= i.to_i64() { part += 1 }
+        let off = bounded(parts[part].offset)
+        let start = std.num.max(cues[i].start * num / den + off, 0)
+        let end = std.num.max(cues[i].end * num / den + off, start + 1)
+        out.push(Cue { start: start, end: end, text: cues[i].text.clone() })
+    }
+    out
+}
+
+test "loudness is monotonic" {
+    assert loudness(0) == 0
+    assert loudness(1000) < loudness(2000)
+    assert loudness(68_000_000_000) < 250
+}

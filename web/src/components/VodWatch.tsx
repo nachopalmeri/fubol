@@ -118,7 +118,16 @@ export default function VodWatch({
       cache: "no-store",
     })
       .then(async (response) => {
-        const body = (await response.json()) as VodResponse;
+        // A gateway timeout answers with an HTML page, not JSON. Parsing it
+        // showed "Unexpected token <" to the family instead of what happened.
+        const body = (await response.json().catch(() => null)) as VodResponse | null;
+        if (!body) {
+          throw new Error(
+            response.status >= 500
+              ? "El servidor tardó demasiado en buscar las fuentes. Probá de nuevo en unos segundos."
+              : "No se pudieron buscar las fuentes",
+          );
+        }
         if (!response.ok) throw new Error(body.error ?? "No se pudieron buscar las fuentes");
         setData(body);
       })

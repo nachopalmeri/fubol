@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { getShareLink, linkIsActive } from "@/lib/links";
-import { attachLinkSession, baseUrl, SESSION_COOKIE, validateLinkAccess } from "@/lib/auth";
+import { attachLinkSession, baseUrl, SESSION_COOKIE } from "@/lib/auth";
 import { normalizeCode, verifyToken } from "@/lib/crypto";
+import { env } from "@/lib/env";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -16,6 +17,8 @@ export async function GET(
   const origin = baseUrl(request);
   const link = await getShareLink(code);
   if (!link || !linkIsActive(link)) {
+    // Without passwords the app is open anyway: an old link still gets in.
+    if (env.openAccess) return NextResponse.redirect(new URL("/", origin));
     return NextResponse.redirect(new URL("/entrar?motivo=invalido", origin));
   }
 
@@ -34,11 +37,11 @@ export async function GET(
     return NextResponse.redirect(new URL("/", origin));
   }
 
-  if (link.pinHash) {
-    const check = await validateLinkAccess(code, new URL(request.url).searchParams.get("pin"));
-    if (!check.ok) {
-      return NextResponse.redirect(new URL(`/entrar?codigo=${encodeURIComponent(code)}`, origin));
-    }
+  // A PIN is only ever checked by POST /api/auth/link, which locks out after
+  // repeated failures. Accepting ?pin= here let anyone guess without limit and
+  // left the PIN in browser history and proxy logs.
+  if (link.pinHash && !env.openAccess) {
+    return NextResponse.redirect(new URL(`/entrar?codigo=${encodeURIComponent(code)}`, origin));
   }
 
   const response = NextResponse.redirect(new URL("/", origin));

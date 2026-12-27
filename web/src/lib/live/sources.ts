@@ -5,9 +5,11 @@ import { logger } from "../logger";
 import { getCatalog, getManifest, type AddonMetaPreview } from "../addons";
 import { mutateState, readState } from "../state";
 import type { SourceRecord } from "../state/types";
-import { entriesToChannels, parseM3u } from "./m3u";
+import { readIndexSnapshot, writeIndexSnapshot, SNAPSHOT_MAX_AGE_MS } from "./index-snapshot";
+import { entriesToChannels, matchesSourceFilter, parseM3u } from "./m3u";
 import { fetchXtreamChannels } from "./xtream";
 import type { Channel, LiveSource, LiveSourceConfig, LiveSourceKind } from "./types";
+import { tidyChannels } from "./tidy";
 
 function toSource(record: SourceRecord): LiveSource {
   return {
@@ -78,6 +80,26 @@ export async function upsertLiveSource(input: {
   return toSource(source);
 }
 
+/**
+ * Turn every configured source on. Nothing else about a source changes: not
+ * its URL, its config or its priority. Returns the ones that were off.
+ */
+export async function enableAllLiveSources(): Promise<{ total: number; enabled: string[] }> {
+  const now = Date.now();
+  const result = await mutateState((doc) => {
+    const enabled: string[] = [];
+    for (const source of doc.sources) {
+      if (source.enabled) continue;
+      source.enabled = true;
+      source.updatedAt = now;
+      enabled.push(source.name);
+    }
+    return { total: doc.sources.length, enabled };
+  });
+  if (result.enabled.length > 0) invalidateChannelCache();
+  return result;
+}
+
 export async function deleteLiveSource(id: string): Promise<void> {
   await mutateState((doc) => {
     doc.sources = doc.sources.filter((source) => source.id !== id);
@@ -85,13 +107,32 @@ export async function deleteLiveSource(id: string): Promise<void> {
   invalidateChannelCache();
 }
 
-async function loadChannels(source: LiveSource): Promise<Channel[]> {
+/** One refresh per source at a time, shared by every caller that needs it. */
+const refreshing = new Map<string, Promise<Channel[]>>();
+
+interface ChannelLoad {
+  current: Channel[] | Promise<Channel[]>;
+  refresh?: Promise<Channel[]>;
+}
+
+// Keep a slow refresh off the viewer's path, but let the index follow it.
+function loadChannels(source: LiveSource): ChannelLoad {
   const revision = shortHash(JSON.stringify([source.kind, source.url, source.name, source.config]), 16);
   const cacheKey = `channels:${source.id}:${revision}`;
   const staleKey = `channels:stale:${source.id}:${revision}`;
   const cached = cacheGet<Channel[]>(cacheKey);
-  if (cached) return cached;
+  if (cached) return { current: cached };
 
+  let pending = refreshing.get(cacheKey);
+  if (!pending) {
+    pending = fetchChannels(source, cacheKey, staleKey).finally(() => refreshing.delete(cacheKey));
+    refreshing.set(cacheKey, pending);
+  }
+  const stale = cacheGet<Channel[]>(staleKey);
+  return stale ? { current: stale, refresh: pending } : { current: pending };
+}
+
+async function fetchChannels(source: LiveSource, cacheKey: string, staleKey: string): Promise<Channel[]> {
   try {
     let channels: Channel[] = [];
     if (source.kind === "m3u") {
@@ -101,8 +142,7 @@ async function loadChannels(source: LiveSource): Promise<Channel[]> {
         headers: source.config.headers,
       });
       channels = entriesToChannels(parseM3u(text), source);
-      const filter = source.config.groupFilter?.toLowerCase();
-      if (filter) channels = channels.filter((channel) => channel.group.toLowerCase().includes(filter));
+      channels = channels.filter((channel) => matchesSourceFilter(channel, source.config.groupFilter));
     } else if (source.kind === "xtream") {
       channels = await fetchXtreamChannels(source);
     } else if (source.kind === "hls") {
@@ -138,7 +178,9 @@ async function loadChannels(source: LiveSource): Promise<Channel[]> {
       if (!catalogId) throw new UpstreamError("El addon de vivo necesita catalogId", 400);
       const manifest = await getManifest(source.url);
       const catalog = manifest.catalogs?.find((item) => item.id === catalogId);
-      const type = source.config.catalogType ?? catalog?.type ?? "sports";
+      // The manifest knows its own catalog type; the saved one is only a
+      // fallback: a wrong saved type made a working catalog come back empty.
+      const type = catalog?.type ?? source.config.catalogType ?? "sports";
       const addonRef = { id: source.id, name: source.name, url: source.url, kind: "live" as const };
       const metas = await getCatalog(addonRef, type, catalogId);
       channels = metas.slice(0, 300).map((meta: AddonMetaPreview) => ({
@@ -152,10 +194,13 @@ async function loadChannels(source: LiveSource): Promise<Channel[]> {
         urls: [],
         addon: { addonId: source.id, type, itemId: meta.id },
       }));
+      // A whole-country addon (300 channels) is narrowed to what matters
+      // with the same filter the m3u sources use.
+      channels = channels.filter((channel) => matchesSourceFilter(channel, source.config.groupFilter));
     }
 
     channels = channels.filter((channel) => channel.name && !channel.drm);
-    cacheSet(cacheKey, channels, 10 * 60_000);
+    cacheSet(cacheKey, channels, (source.kind === "addon" ? 5 : 10) * 60_000);
     cacheSet(staleKey, channels, 7 * 86_400_000);
     return channels;
   } catch (error) {
@@ -167,27 +212,94 @@ async function loadChannels(source: LiveSource): Promise<Channel[]> {
       error: error instanceof Error ? error.message : "error",
       stale: Boolean(stale),
     });
-    if (stale) return stale;
     throw error;
   }
 }
 
-let indexCache: { at: number; channels: Channel[] } | null = null;
+type ChannelIndex = { at: number; channels: Channel[] };
+let indexCache: ChannelIndex | null = null;
+let snapshotState: "new" | "reading" | "done" = "new";
+let coldSnapshot: ChannelIndex | null = null;
 
 export function invalidateChannelCache(): void {
   indexCache = null;
+  indexInflight = null;
+  // Sources changed: an older snapshot would list what was just removed.
+  snapshotState = "done";
+  coldSnapshot = null;
+}
+
+let indexInflight: Promise<Channel[]> | null = null;
+
+function buildIndex(): Promise<Channel[]> {
+  // On a cold server the page title and the signal request both need the
+  // index at the same moment; they share one build instead of two.
+  if (indexInflight) return indexInflight;
+  const isCurrent = (): boolean => indexInflight === build;
+  const build = (async () => {
+    const sources = await listLiveSources();
+    const loads = sources.map(loadChannels);
+    // Observe refresh failures immediately, even while a new source is still loading.
+    const refreshingLists = loads.some((load) => load.refresh)
+      ? Promise.allSettled(loads.map((load) => load.refresh ?? load.current))
+      : null;
+    const results = await Promise.allSettled(loads.map((load) => load.current));
+    // On a cold start there is no per-source fallback yet. Reuse only
+    // still-configured channels, within the original snapshot lifetime.
+    const fallback = coldSnapshot && Date.now() - coldSnapshot.at <= SNAPSHOT_MAX_AGE_MS
+      ? coldSnapshot.channels : [];
+    const lists = results.map((result, i) => result.status === "fulfilled"
+      ? result.value : fallback.filter((channel) => channel.sourceId === sources[i]?.id));
+    const channels = tidyChannels(lists.flat());
+    const complete = results.every((result) => result.status === "fulfilled");
+    const index = { at: Date.now(), channels };
+    if (isCurrent()) {
+      indexCache = index;
+      if (complete || !fallback.length) coldSnapshot = null;
+    }
+
+    if (refreshingLists) {
+      // Never stamp a fallback list as fresh in shared storage. A source
+      // change or newer build also supersedes this background result.
+      void refreshingLists.then((updates) => {
+        if (indexCache !== index) return;
+        const updated = tidyChannels(updates.flatMap((result, i) => {
+          if (result.status === "fulfilled") return result.value;
+          return lists[i] ?? [];
+        }));
+        indexCache = { at: Date.now(), channels: updated };
+        if (updates.every((result) => result.status === "fulfilled")) writeIndexSnapshot(updated);
+      });
+    } else if (complete && indexCache === index) {
+      writeIndexSnapshot(channels);
+    }
+    return channels;
+  })().finally(() => {
+    if (isCurrent()) indexInflight = null;
+  });
+  indexInflight = build;
+  return build;
 }
 
 export async function getAllChannels(): Promise<Channel[]> {
   if (indexCache && Date.now() - indexCache.at < 60_000) return indexCache.channels;
-  const sources = await listLiveSources();
-  const results = await Promise.allSettled(sources.map((source) => loadChannels(source)));
-  const channels: Channel[] = [];
-  for (const result of results) {
-    if (result.status === "fulfilled") channels.push(...result.value);
+  // A cold server starts from the index another one built a few minutes ago
+  // and rebuilds behind it, instead of making the first viewer wait for every
+  // catalog.
+  if (!indexCache && snapshotState === "new") {
+    snapshotState = "reading";
+    const snapshot = await readIndexSnapshot();
+    const valid = snapshotState === "reading";
+    snapshotState = "done";
+    if (valid && snapshot && !indexCache) {
+      snapshot.channels = tidyChannels(snapshot.channels);
+      coldSnapshot = snapshot;
+      indexCache = snapshot;
+      buildIndex().catch(() => undefined);
+      return snapshot.channels;
+    }
   }
-  indexCache = { at: Date.now(), channels };
-  return channels;
+  return buildIndex();
 }
 
 export async function getChannelById(id: string): Promise<Channel | undefined> {

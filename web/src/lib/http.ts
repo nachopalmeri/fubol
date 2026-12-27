@@ -1,6 +1,7 @@
 import dns from "node:dns/promises";
 import net from "node:net";
 import { env } from "./env";
+import { torrentServerBase } from "./vod/torrent";
 
 const DEFAULT_UA =
   "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36 Fubol/0.1";
@@ -41,6 +42,14 @@ function ipv6IsPrivate(ip: string): boolean {
   if (normalized.startsWith("ff")) return true;
   const mapped = normalized.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
   if (mapped?.[1]) return ipv4IsPrivate(mapped[1]);
+  // The URL parser rewrites [::ffff:127.0.0.1] as ::ffff:7f00:1, and NAT64
+  // (64:ff9b::/96) embeds an IPv4 the same way. Both must be judged as IPv4.
+  const hex = normalized.match(/^(?:::ffff:|64:ff9b::)([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+  if (hex?.[1] && hex[2]) {
+    const high = parseInt(hex[1], 16);
+    const low = parseInt(hex[2], 16);
+    return ipv4IsPrivate(`${high >> 8}.${high & 255}.${low >> 8}.${low & 255}`);
+  }
   return false;
 }
 
@@ -66,9 +75,20 @@ async function resolveHost(hostname: string): Promise<string[]> {
   return addresses;
 }
 
+function isConfiguredResolver(url: URL): boolean {
+  const base = torrentServerBase();
+  if (!base) return false;
+  try {
+    return new URL(base).origin === url.origin;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Blocks SSRF: only http(s), no loopback/link-local/metadata/private ranges
- * unless the operator explicitly opts in (LAN IPTV).
+ * unless the operator explicitly opts in (LAN IPTV) or configured that exact
+ * origin as its torrent resolver.
  */
 export async function assertSafeUrl(raw: string): Promise<URL> {
   let url: URL;
@@ -80,11 +100,18 @@ export async function assertSafeUrl(raw: string): Promise<URL> {
   if (url.protocol !== "http:" && url.protocol !== "https:") {
     throw new UpstreamError("Solo se permiten URLs http/https", 400);
   }
+  // The torrent resolver the operator configured is theirs on purpose: a
+  // home install runs it next to the app on 127.0.0.1 or the LAN, and
+  // blocking it as "private" broke every torrent there. Only that exact
+  // origin is trusted; another port on the same host is not.
+  if (isConfiguredResolver(url)) return url;
   if (hostIsPrivate(url.hostname)) {
     if (env.allowPrivateSources) return url;
     throw new UpstreamError("Destino privado bloqueado (FUBOL_ALLOW_PRIVATE_SOURCES=1 para LAN)", 403);
   }
-  if (net.isIP(url.hostname) === 0) {
+  // URL keeps the brackets of an IPv6 literal ("[::1]"), and net.isIP does not
+  // accept them: without stripping, a literal address went to DNS as a name.
+  if (net.isIP(url.hostname.replace(/^\[|\]$/g, "")) === 0) {
     let addresses: string[] = [];
     try {
       addresses = await resolveHost(url.hostname);

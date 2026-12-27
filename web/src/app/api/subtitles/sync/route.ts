@@ -52,9 +52,9 @@ export const POST = route("subtitle_sync", async (request) => {
   const body = await readJson<Body>(request);
   const mode = body.mode ?? "reference";
 
-  const subtitlePayload = verifyStreamToken(body.target);
+  const subtitlePayload = verifyStreamToken(body.target, "sub");
   if (!subtitlePayload) return json({ error: "Token de subtítulo inválido" }, { status: 401 });
-  const streamPayload = body.stream ? verifyStreamToken(body.stream) : null;
+  const streamPayload = body.stream ? verifyStreamToken(body.stream, "stream") : null;
   if (body.stream && !streamPayload) return json({ error: "Token de video inválido" }, { status: 401 });
   // Both tokens must belong to the VOD side. Without this a link holding only
   // the `vod` permission could hand in a signed *live* stream token and have
@@ -137,7 +137,7 @@ export const POST = route("subtitle_sync", async (request) => {
   // Reference mode: where this track sits among several others.
   const tokens = [...(body.references ?? []), ...(body.reference ? [body.reference] : [])].slice(0, 5);
   const references = tokens
-    .map((token) => verifyStreamToken(token))
+    .map((token) => verifyStreamToken(token, "sub"))
     .filter((payload): payload is StreamTokenPayload => Boolean(payload));
   if (references.length === 0) return json({ error: "No hay pistas para comparar" }, { status: 400 });
 

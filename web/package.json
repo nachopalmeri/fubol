@@ -15,12 +15,13 @@
     "lint": "eslint src tests",
     "test": "vitest run",
     "test:watch": "vitest",
-    "check": "npm run typecheck && npm run lint && npm run test"
+    "check": "npm run typecheck && npm run lint && npm run test",
+    "fubol": "node ../scripts/fubol.mjs"
   },
   "dependencies": {
     "@vercel/blob": "^2.9.0",
     "hls.js": "^1.7.3",
-    "next": "^16.4.3",
+    "next": "^16.5.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
@@ -32,5 +33,9 @@
     "typescript": "^5.9.3",
     "typescript-eslint": "^8.46.0",
     "vitest": "^5.0.5"
+  },
+  "overrides": {
+    "cross-spawn": "^7.1.2",
+    "zod": "^4.6.6"
   }
 }

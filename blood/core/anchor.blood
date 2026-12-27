@@ -1,0 +1,323 @@
+// Alignment by what is said: word runs that appear once in the subtitle track
+// and once in the recognizer's lines tie a subtitle time to an audio time. The
+// audio then settles the exact shift around what the words point to.
+
+priv struct Said {
+    gram: str,
+    at: i64,
+}
+
+priv struct Tie {
+    track: i64,
+    heard: i64,
+}
+
+const NEAR: i64 = 1500
+const MIN_TIES: i64 = 12
+const MIN_AGREE: i64 = 50
+const SILENT: u64 = 12
+
+@export("fubol_anchor")
+pub fn anchor(levels: [u8], track: [u8], heard: [u8], mut output: [u8]) -> i32 {
+    let text = std.text.from_utf8_slice(track) ?? ""
+    let other = std.text.from_utf8_slice(heard) ?? ""
+    let result = std.json.encode(tie(levels, read_cues(text), read_up_to(other, 1048576, 20000)))
+    if result.len() > output.len() { return -1 }
+    for i in 0..result.len() {
+        output[i] = result.byte(i)
+    }
+    result.len().to_i32()
+}
+
+priv fn bare(raw: str) -> str {
+    let kept: Vec<u8> = []
+    let plain = normalized(raw)
+    for i in 0..plain.len() {
+        let b = plain.byte(i)
+        if (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b >= 128 { kept.push(b) }
+    }
+    std.text.from_utf8_slice(kept.view_of()) ?? ""
+}
+
+// Runs of three words that occur exactly once, each with the time of its first
+// word (speech pace from the start of its line; a line often stays on screen
+// after it was said), sorted by the words.
+priv fn once(cues: [Cue]) -> Vec<Said> {
+    let words: Vec<Said> = []
+    for cue in cues {
+        let parts: Vec<str> = []
+        for raw in cue.text.split_whitespace() {
+            let w = bare(raw)
+            if !w.is_empty() { parts.push(w) }
+        }
+        let n = parts.len().to_i64()
+        for i in 0..parts.len() {
+            words.push(Said { gram: parts[i].clone(), at: cue.start + std.num.min((cue.end - cue.start) / n, 350) * i.to_i64() })
+        }
+    }
+    let all: Vec<Said> = []
+    for i in 2..words.len() {
+        all.push(Said { gram: "${words[i - 2].gram} ${words[i - 1].gram} ${words[i].gram}", at: words[i - 2].at })
+    }
+    all.sort_by { (a: Said, b: Said) -> Ordering => a.gram.cmp(b.gram) }
+    let out: Vec<Said> = []
+    for i in 0..all.len() {
+        if i > 0 && all[i - 1].gram == all[i].gram { continue }
+        if i + 1 < all.len() && all[i + 1].gram == all[i].gram { continue }
+        out.push(all[i].clone())
+    }
+    out
+}
+
+priv fn ties(track: [Said], heard: [Said]) -> Vec<Tie> {
+    let out: Vec<Tie> = []
+    let j: u64 = 0
+    for said in track {
+        while j < heard.len() && heard[j].gram < said.gram {
+            j += 1
+        }
+        if j < heard.len() && heard[j].gram == said.gram { out.push(Tie { track: said.at, heard: heard[j].at }) }
+    }
+    out.sort_by { (a: Tie, b: Tie) -> Ordering => a.track.cmp(b.track) }
+    out
+}
+
+priv fn close(a: i64, b: i64) -> bool {
+    a - b <= NEAR && b - a <= NEAR
+}
+
+// The shifts that many ties agree on.
+priv fn shifts(diffs: [i64]) -> Vec<i64> {
+    let left: Vec<i64> = []
+    for d in diffs {
+        left.push(d)
+    }
+    let out: Vec<i64> = []
+    for _ in 0..8 {
+        let best: i64 = 0
+        let count: i64 = 0
+        for d in left {
+            let n: i64 = 0
+            for e in left {
+                if close(d, e) { n += 1 }
+            }
+            if n > count {
+                count = n
+                best = d
+            }
+        }
+        if count < 4 { break }
+        out.push(best)
+        let rest: Vec<i64> = []
+        for d in left {
+            if !close(d, best) { rest.push(d) }
+        }
+        left = rest
+    }
+    out
+}
+
+// One shift per tie, changing only where enough following ties prefer another.
+priv fn path(diffs: [i64], options: [i64]) -> Vec<u64> {
+    // Changing shift takes a stretch of evidence, more when there is more of it.
+    let cost = std.num.max(diffs.len().to_i64() / 20, 10)
+    let width = options.len()
+    let rows = diffs.len()
+    let dp: Vec<i64> = Vec.filled<i64>(width, 0)
+    let jumped: Vec<u8> = Vec.filled<u8>(rows * width, 0)
+    let from: Vec<u64> = Vec.filled<u64>(rows, 0)
+    for i in 0..rows {
+        let top: u64 = 0
+        for o in 1..width {
+            if dp[o] > dp[top] { top = o }
+        }
+        from[i] = top
+        let entry = dp[top] - cost
+        for o in 0..width {
+            if i > 0 && entry > dp[o] {
+                jumped[i * width + o] = 1
+                dp[o] = entry
+            }
+            if close(diffs[i], options[o]) { dp[o] += 1 }
+        }
+    }
+    let at: u64 = 0
+    for o in 1..width {
+        if dp[o] > dp[at] { at = o }
+    }
+    let chosen: Vec<u64> = Vec.filled<u64>(rows, 0)
+    for back in 0..rows {
+        let i = rows - 1 - back
+        chosen[i] = at
+        if jumped[i * width + at] == 1 { at = from[i] }
+    }
+    chosen
+}
+
+priv fn median(move values: Vec<i64>) -> i64 {
+    values.sort_by { (a: i64, b: i64) -> Ordering => a.cmp(b) }
+    values[values.len() / 2]
+}
+
+priv fn settle(sig: Signal, list: Vec<Span>, around: i64) -> i64 {
+    let best = Peak { off: around, value: total(sig, list, around) }
+    for k in 0..161 {
+        let off = around + k.to_i64() - 80
+        let value = total(sig, list, off)
+        if value > best.value { best = Peak { off: off, value: value } }
+    }
+    best.off
+}
+
+priv fn prefers(sig: Signal, run: [Span], own: i64, other: i64) -> bool {
+    let kept: Vec<Span> = []
+    for span in run {
+        kept.push(Span { start: span.start, end: span.end })
+    }
+    let mine: Vec<Span> = []
+    for span in run {
+        mine.push(Span { start: span.start, end: span.end })
+    }
+    let value = total(sig, mine, own)
+    let rival = total(sig, kept, settle_near(sig, run, other))
+    value > 0 && value - rival >= value / 10
+}
+
+priv fn settle_near(sig: Signal, run: [Span], around: i64) -> i64 {
+    let list: Vec<Span> = []
+    for span in run {
+        list.push(Span { start: span.start, end: span.end })
+    }
+    settle(sig, list, around)
+}
+
+priv fn tie(levels: [u8], cues: Vec<Cue>, heard: Vec<Cue>) -> Alignment {
+    if cues.len() < 8 { return Alignment { status: "too-few-lines" } }
+    if cues.len() > 2500 { return Alignment { status: "too-many-lines" } }
+    let sig = match signal(levels) {
+        .Some(found) => found,
+        .None => return Alignment { status: "no-speech" },
+    }
+    // Parts are cut by position, so the lines have to be in time order.
+    for i in 1..cues.len() {
+        if cues[i].start < cues[i - 1].start { return Alignment { status: "low-confidence" } }
+    }
+    let found = ties(once(cues), once(heard))
+    if found.len().to_i64() < MIN_TIES || found.len() > 4000 { return Alignment { status: "low-confidence", quality: found.len().to_i64() } }
+    let nums: Vec<i64> = [1, 25000, 23976, 25000, 24000, 24000, 23976]
+    let dens: Vec<i64> = [1, 23976, 25000, 24000, 25000, 23976, 24000]
+    let ratio: u64 = 0
+    let agreed: i64 = 0
+    let fit: i64 = 0
+    let chosen: Vec<i64> = []
+    for r in 0..nums.len() {
+        let diffs: Vec<i64> = []
+        for t in found {
+            diffs.push(t.heard - t.track * nums[r] / dens[r])
+        }
+        let options = shifts(diffs.view_of())
+        if options.is_empty() { continue }
+        let taken = path(diffs.view_of(), options.view_of())
+        let n: i64 = 0
+        // How well they agree, not only how many: near frame rates differ by
+        // less than the tolerance.
+        let close_fit: i64 = 0
+        let picks: Vec<i64> = []
+        for i in 0..diffs.len() {
+            let pick = options[taken[i]]
+            picks.push(pick)
+            if close(diffs[i], pick) {
+                n += 1
+                close_fit += NEAR - (if diffs[i] > pick { diffs[i] - pick } else { pick - diffs[i] })
+            }
+        }
+        // A rescale has to explain clearly more than a plain shift.
+        if close_fit > fit + (if ratio == 0 { fit / 25 } else { 0 }) {
+            fit = close_fit
+            agreed = n
+            ratio = r
+            chosen = picks
+        }
+    }
+    let share = agreed * 100 / found.len().to_i64()
+    if agreed < MIN_TIES || share < MIN_AGREE { return Alignment { status: "low-confidence", quality: agreed, matched: share } }
+    let num = nums[ratio]
+    let den = dens[ratio]
+    let list = spans(cues, num, den)
+    let segments: Vec<Segment> = []
+    let sound = true
+    let line: u64 = 0
+    let first: u64 = 0
+    for i in 1..found.len() + 1 {
+        if i < found.len() && chosen[i] == chosen[first] { continue }
+        let near: Vec<i64> = []
+        for k in first..i {
+            let d = found[k].heard - found[k].track * num / den
+            if close(d, chosen[first]) { near.push(d) }
+        }
+        // A part of the film that was edited has many words that say so.
+        if near.len() < 10 { sound = false }
+        let off = if near.is_empty() { chosen[first] } else { median(move near) }
+        // The lines from here to the middle of the gap before the next part.
+        let edge = if i < found.len() { (found[i - 1].track + found[i].track) / 2 } else { std.i64.MAX }
+        let start = line
+        while line < cues.len() && cues[line].start <= edge {
+            line += 1
+        }
+        if line > start {
+            let run: Vec<Span> = []
+            for k in start..line {
+                run.push(Span { start: list[k].start, end: list[k].end })
+            }
+            segments.push(Segment { from: start.to_i64(), offset: settle(sig, run, off / 10) * 10 })
+        }
+        first = i
+    }
+    // A recognizer's clock slips: a few seconds off for a run of lines looks
+    // the same in the words as a scene that was cut. The sound has to prefer
+    // each part's own shift over its neighbour's.
+    for p in 1..segments.len() {
+        let here = segments[p].offset / 10
+        let before = segments[p - 1].offset / 10
+        if std.num.max(here - before, before - here) <= 100 { continue }
+        let from = segments[p - 1].from.to_u64()
+        let middle = segments[p].from.to_u64()
+        let until = if p + 1 < segments.len() { segments[p + 1].from.to_u64() } else { list.len() }
+        if middle - from < 6 || until - middle < 6 { sound = false }
+        if !prefers(sig, list.slice(from, middle), before, here) || !prefers(sig, list.slice(middle, until), here, before) { sound = false }
+    }
+    // Words must vouch for every stretch of the track, not only for one part:
+    // lines nobody was heard saying may belong to another edition.
+    let parts = std.num.clamp(cues.len().to_i64() / 10, 1, 10).to_u64()
+    for p in 0..parts {
+        let from = cues[cues.len() * p / parts].start
+        let until = if p + 1 < parts { cues[cues.len() * (p + 1) / parts].start } else { std.i64.MAX }
+        let vouched: i64 = 0
+        for k in 0..found.len() {
+            if found[k].track >= from && found[k].track < until && close(found[k].heard - found[k].track * num / den, chosen[k]) { vouched += 1 }
+        }
+        if vouched < 2 { sound = false }
+    }
+    // A dozen lines in a row that nobody was heard saying may be a scene this
+    // video does not have.
+    let silent: u64 = 0
+    let tie_at: u64 = 0
+    for i in 0..cues.len() {
+        let next = if i + 1 < cues.len() { cues[i + 1].start } else { std.i64.MAX }
+        let heard_here = false
+        while tie_at < found.len() && found[tie_at].track < next {
+            if found[tie_at].track >= cues[i].start && close(found[tie_at].heard - found[tie_at].track * num / den, chosen[tie_at]) { heard_here = true }
+            tie_at += 1
+        }
+        // Three words may start in one line and end two lines later.
+        silent = if heard_here { 0 } else { silent + 1 }
+        if silent >= SILENT { sound = false }
+    }
+    let status = if sound && !segments.is_empty() && segments.len() <= 6 { "ok" } else { "low-confidence" }
+    Alignment { status: status, num: num, den: den, segments: move segments, quality: agreed, matched: share }
+}
+
+test "words are compared without case, accents or punctuation" {
+    assert bare("¡Órbita,") == "orbita"
+    assert bare("--") == ""
+}

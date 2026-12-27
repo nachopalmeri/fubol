@@ -1,0 +1,6 @@
+public/*.wasm*
+.runtime/
+node_modules/
+*.log
+!tools/
+!tools/**

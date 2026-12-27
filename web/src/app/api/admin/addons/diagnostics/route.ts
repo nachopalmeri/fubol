@@ -1,4 +1,5 @@
 import { json, requireAdmin, route } from "@/lib/api";
+import { isOpenAdminSession, maskAddonDiagnosticForResponse } from "@/lib/admin-redaction";
 import { addonDiagnostics, type AddonDiagnostic } from "@/lib/vod/service";
 
 export const runtime = "nodejs";
@@ -21,7 +22,8 @@ const GOOD_FOR_MS = 10 * 60_000;
  * Earlier audits recorded that as "PASS, limited", which hid the problem.
  */
 export const GET = route("admin_addon_diagnostics", async () => {
-  await requireAdmin();
+  const session = await requireAdmin();
+  const open = isOpenAdminSession(session);
   const addons = await addonDiagnostics();
   const allDown = addons.length > 0 && addons.every((addon) => !addon.manifestOk);
   let stale = false;
@@ -32,16 +34,17 @@ export const GET = route("admin_addon_diagnostics", async () => {
   } else if (addons.some((addon) => addon.manifestOk)) {
     lastGood = { at: Date.now(), addons };
   }
+  const safeAddons = reported.map((addon) => maskAddonDiagnosticForResponse(addon, open));
   return json({
-    addons: reported,
+    addons: safeAddons,
     stale,
     summary: {
-      total: reported.length,
-      serving: reported.filter((addon) => addon.manifestOk && !addon.needsConfiguration && addon.served !== 0).length,
+      total: safeAddons.length,
+      serving: safeAddons.filter((addon) => addon.manifestOk && !addon.needsConfiguration && addon.served !== 0).length,
       /** Healthy manifest, configured, and still nothing for a known title. */
-      silent: reported.filter((addon) => addon.manifestOk && !addon.needsConfiguration && addon.served === 0).length,
-      needConfiguration: reported.filter((addon) => addon.needsConfiguration).length,
-      unreachable: reported.filter((addon) => !addon.manifestOk).length,
+      silent: safeAddons.filter((addon) => addon.manifestOk && !addon.needsConfiguration && addon.served === 0).length,
+      needConfiguration: safeAddons.filter((addon) => addon.needsConfiguration).length,
+      unreachable: safeAddons.filter((addon) => !addon.manifestOk).length,
     },
   });
 });

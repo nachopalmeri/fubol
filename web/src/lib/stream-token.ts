@@ -13,11 +13,24 @@ export interface StreamTokenPayload extends Record<string, unknown> {
    * again instead of replaying a URL that another instance cannot use.
    */
   a?: { i: string; t: string; s: string };
+  /**
+   * The server instance that resolved `a`. That instance asked from the
+   * address the provider bound the URL to, so it can replay `u` as is.
+   */
+  n?: string;
+  /**
+   * What the token is for. A token signed for one endpoint must not open
+   * another: a subtitle token is not a licence to proxy video, and a stream
+   * token is not a licence to start an ffmpeg relay.
+   */
+  p?: TokenPurpose;
   /** Subtitle tokens: the title the track belongs to. */
   t?: string;
   /** Subtitle tokens: which track this is, so its alignment can be kept apart. */
   i?: string;
 }
+
+export type TokenPurpose = "stream" | "relay" | "sub";
 
 const ALLOWED_HEADERS = new Set(["user-agent", "referer", "origin", "accept", "accept-language"]);
 
@@ -33,6 +46,9 @@ export function sanitizeHeaders(headers: Record<string, string> | undefined): Re
   return Object.keys(safe).length ? safe : undefined;
 }
 
+/** Identifies this server instance; a new one gets a new id. */
+export const INSTANCE_ID = globalThis.crypto.randomUUID().slice(0, 12);
+
 export function signStreamUrl(
   url: string,
   options: {
@@ -47,19 +63,25 @@ export function signStreamUrl(
   const token = signToken(
     {
       u: url,
+      p: "stream",
       ...(options.referer ? { r: options.referer } : {}),
       ...(options.headers ? { h: sanitizeHeaders(options.headers) } : {}),
       ...(options.sourceId ? { s: options.sourceId } : {}),
       ...(options.kind ? { k: options.kind } : {}),
-      ...(options.addon ? { a: options.addon } : {}),
+      ...(options.addon ? { a: options.addon, n: INSTANCE_ID } : {}),
     },
     ttlMs,
   );
   return `/api/stream?t=${encodeURIComponent(token)}`;
 }
 
-export function verifyStreamToken(token: string | null | undefined): StreamTokenPayload | null {
-  return verifyToken<StreamTokenPayload>(token);
+export function verifyStreamToken(
+  token: string | null | undefined,
+  purpose: TokenPurpose,
+): StreamTokenPayload | null {
+  const payload = verifyToken<StreamTokenPayload>(token);
+  if (!payload || payload.p !== purpose || typeof payload.u !== "string") return null;
+  return payload;
 }
 
 /** Signed URL for the local compatibility relay (re-encodes broken HLS for the browser). */
@@ -71,6 +93,7 @@ export function signRelayUrl(
   const token = signToken(
     {
       u: url,
+      p: "relay",
       ...(options.referer ? { r: options.referer } : {}),
       ...(options.headers ? { h: sanitizeHeaders(options.headers) } : {}),
       ...(options.sourceId ? { s: options.sourceId } : {}),
@@ -93,6 +116,7 @@ export function signSubtitleUrl(
   const token = signToken(
     {
       u: url,
+      p: "sub",
       k: "vod",
       ...(extra.titleId ? { t: extra.titleId } : {}),
       ...(extra.trackId ? { i: extra.trackId } : {}),

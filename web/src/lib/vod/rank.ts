@@ -188,7 +188,11 @@ export function normalizeStreams(
       height,
       sizeBytes,
       sizeLabel: formatSize(sizeBytes),
-      cached: /⚡|cached|instant|✅|ready/i.test(haystack),
+      // "Cached" is a debrid promise: the file is already on the provider's
+      // disk. A torrent opened by our own resolver has no such cache, and
+      // release groups put ⚡ in their names ("⚡KyX-LazerTeam⚡"), which ranked
+      // a 24 GB remux first only for its name.
+      cached: !viaTorrent && /⚡|cached|instant|✅|ready/i.test(haystack),
       hdr: /\b(hdr|dolby vision|dovi|dv)\b/i.test(haystack),
       remux: /\bremux|blu-?ray\b/i.test(haystack),
       cam: /\b(cam|hdcam|telesync|telecine|\bts\b)\b/i.test(haystack),
@@ -205,10 +209,18 @@ export function normalizeStreams(
     // "Conectando…", so it goes to the bottom instead of first in line.
     const seeders = release.seeders;
     let seedBonus = 0;
-    if (viaTorrent && seeders !== null) {
-      if (seeders === 0) seedBonus = -45;
+    if (viaTorrent) {
+      if (seeders === null) {
+        // Comet and MediaFusion do not say: some of those are dead swarms that
+        // hold the player for the whole timeout before it moves on.
+        seedBonus = -6;
+      } else if (seeders === 0) seedBonus = -45;
       else if (seeders < 3) seedBonus = -15;
-      else if (!haystack.includes("👤")) seedBonus = Math.min(10, seeders / 50);
+      // Logarithmic: 10 against 1,000 people sharing is a real difference in
+      // how fast it starts; 900 against 1,000 is not.
+      else seedBonus = Math.min(15, 5 * Math.log10(seeders));
+      // Remuxing to HLS starts slower and costs the home PC a CPU core.
+      if (transcoded) seedBonus -= 6;
     }
     // Two decimals: enough to order by seeders without float noise in the API.
     const score =

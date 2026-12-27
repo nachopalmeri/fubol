@@ -1,0 +1,26 @@
+{
+  "source": "IS1003a",
+  "license": "Derived from AMI Meeting Corpus, CC BY 4.0; paraphrased and translated by a language model",
+  "lines": [
+    [0, 0, "Ready to begin.", "Podemos arrancar."],
+    [1, 1, "Guess it's my turn to present.", "Supongo que me toca presentar."],
+    [3, 5, "My name's Ada Longmund; I'll lead this project.", "Soy Ada Longmund y voy a ser la directora del proyecto."],
+    [6, 8, "Our assignment is developing a fresh remote.", "Nuestro encargo es desarrollar un control remoto nuevo."],
+    [9, 11, "Lots of firms make remotes, so ours must be fresh, stylish, and intuitive.", "Muchas empresas hacen controles; el nuestro será original, moderno y práctico."],
+    [12, 12, "Here's how we'll structure our workflow.", "Así vamos a organizar nuestro trabajo."],
+    [13, 15, "Functional design pairs solo tasks with group discussions.", "El diseño funcional combina trabajo individual con reuniones grupales."],
+    [16, 17, "Conceptual and detailed design will follow that exact rhythm.", "El diseño conceptual y el detallado seguirán esa misma dinámica."],
+    [18, 19, "For tool training, we'll test out this whiteboard.", "Para practicar con las herramientas, vamos a probar esta pizarra."],
+    [20, 21, "Try sketching your favorite animal and listing its best traits.", "Pueden dibujar su animal favorito y anotar sus mejores rasgos."],
+    [22, 22, "Right this second?", "¿Ahora mismo?"],
+    [23, 23, "Not sure if we handle that right away or save it for later.", "No sé si toca hacerlo ahora o más adelante."],
+    [24, 24, "Go ahead whenever you like.", "Creo que ya pueden hacerlo."],
+    [26, 26, "Our retail price will sit at 25 euros.", "El precio de venta será de 25 euros."],
+    [28, 29, "A 25-euro tag feels like a solid price point.", "Veinticinco euros parece un muy buen precio."],
+    [31, 31, "Seems fair enough.", "Me parece razonable."],
+    [32, 33, "We're aiming for a global remote sold worldwide.", "Será un control internacional para vender en todo el mundo."],
+    [34, 35, "Production expenses can't exceed 12.50 euros.", "El costo de fabricación no puede superar los 12,50 euros."],
+    [36, 37, "As we brainstorm, draw on your own habits with remotes.", "Mientras debatimos, piensen en su propia experiencia con controles."],
+    [38, 38, "Feel free to get creative.", "Anímense a usar la imaginación."]
+  ]
+}

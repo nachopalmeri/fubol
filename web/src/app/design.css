@@ -1407,3 +1407,8 @@ h3 {
     transform: none;
   }
 }
+
+/* The page streams in parts. Holding the content at least one screen tall
+   keeps the footer below the fold, so it does not jump down as sections
+   arrive (it was the whole CLS of /live on a phone). */
+#contenido { min-height: 100svh; }

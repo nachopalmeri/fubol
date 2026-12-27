@@ -147,3 +147,21 @@ export function entriesToChannels(
   }
   return channels;
 }
+
+/**
+ * The source's filter: several terms separated by "|", each matched against
+ * the channel's group or its name, ignoring accents and case. One public
+ * playlist mixes free-to-air channels with restreams nobody authorized;
+ * naming the wanted channels is how only those get in.
+ */
+export function matchesSourceFilter(channel: { group?: string; name?: string }, filter: string | undefined): boolean {
+  const fold = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().trim();
+  const all = (filter ?? "").split("|").map(fold).filter(Boolean);
+  // "!Pluto TV" drops what matches; the other terms keep what matches.
+  const excluded = all.filter((term) => term.startsWith("!")).map((term) => term.slice(1).trim()).filter(Boolean);
+  const included = all.filter((term) => !term.startsWith("!"));
+  const haystack = [fold(channel.group ?? ""), fold(channel.name ?? "")];
+  const hits = (term: string) => haystack.some((field) => field.includes(term));
+  if (excluded.some(hits)) return false;
+  return included.length === 0 || included.some(hits);
+}
