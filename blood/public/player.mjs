@@ -10,7 +10,7 @@ export async function mount(core,prefs,api,msg){
   const call=(op,fields)=>core(op,fields);
   let sources=[],copy=0,hls,version=0,failed=false,localURL,first=0,waiting=0,stalls=[],guard;
   let position=prefs['progress:'+key]?.position||0,last=0;
-  let offset=0,es=[],en=[],custom=null,cues=[],active='',raw={es:'',en:'',custom:''},aligned={},generation=0,available=[],used={},language=localStorage.getItem('fubol-demo-language')||'es';
+  let offset=0,es=[],en=[],custom=null,cues=[],active='',raw={es:'',en:'',custom:''},aligned={},generation=0,loading=0,available=[],used={},language=localStorage.getItem('fubol-language:'+key)||localStorage.getItem('fubol-demo-language')||'es';
   if(!['es','en','dual','off'].includes(language))language='es';
   const parse=text=>JSON.parse(call('cues',{text}));
   // One alignment per track; the manual shift is added on top of it.
@@ -20,7 +20,7 @@ export async function mount(core,prefs,api,msg){
   };
   const shown=()=>custom?['custom']:language==='dual'?['es','en']:language==='off'?[]:[language];
   const optOut=track=>'fubol-noauto:'+key+':'+track+':'+(used[track]||'file');
-  const SOURCES={embedded:'Incluida en el video',provider:'Proveedor',library:'Biblioteca'};
+  const SOURCES={embedded:'Incluida en el video',provider:'Proveedor',library:'Biblioteca',made:'Creada escuchando (puede tener errores)'};
   // A manual shift belongs to the title, the language and where the track came from.
   const origin=()=>(language==='dual'?['es','en']:[language==='en'?'en':'es']).map(l=>used[l]||'library').join('+');
   const offsetKey=()=>'sync:'+key+':'+language+':'+origin();
@@ -60,15 +60,16 @@ export async function mount(core,prefs,api,msg){
   const query=()=>'id='+id+'&episode='+(base.episode||1);
   // Per language: the chosen source if it has it, else the best verified one.
   async function load(chosen){
-    const run=++generation;
+    const run=++loading;
+    generation++;
     await Promise.all(['es','en'].map(async lang=>{
       const found=available.filter(t=>t.lang===lang);
       const pick=found.find(t=>t.source===chosen)??Object.keys(SOURCES).map(s=>found.find(t=>t.source===s&&t.verified)).find(Boolean);
       const body=pick?await fetch('/api/subtitles/proxy?'+query()+'&lang='+lang+'&source='+pick.source,{signal:AbortSignal.timeout(30000)}).then(r=>r.ok?r.text():'').catch(()=>''):'';
-      if(run!==generation)return;
+      if(run!==loading)return;
       raw[lang]=body;used[lang]=pick?.source;delete aligned[lang];
     }));
-    if(run!==generation)return;
+    if(run!==loading)return;
     if(!raw.es||!raw.en)$('#sync').textContent='Una pista no está disponible. Podés abrir un archivo local.';
     renderTrack();
     $('#source').value=used[language==='en'?'en':'es']??'';
@@ -76,7 +77,10 @@ export async function mount(core,prefs,api,msg){
   }
   async function tracks(){
     if(own){renderTrack();return}
-    try{available=(await api('/api/subtitles/tracks?'+query(),undefined,'GET',60000)).tracks}catch{available=[]}
+    let canListen=false;
+    try{({tracks:available,canListen}=await api('/api/subtitles/tracks?'+query(),undefined,'GET',60000))}catch{available=[]}
+    $('#make').hidden=!canListen||['es','en'].every(l=>available.some(t=>t.lang===l));
+    $('#source').replaceChildren();
     for(const source of Object.keys(SOURCES)){
       const langs=available.filter(t=>t.source===source);
       if(!langs.length)continue;
@@ -86,6 +90,20 @@ export async function mount(core,prefs,api,msg){
     }
     await load(localStorage.getItem('fubol-source:'+key));
   }
+  // Listening takes a while: ask again until it is done.
+  const waits=()=>new Promise(ok=>setTimeout(ok,4000));
+  $('#make').onclick=async()=>{
+    const lang=language==='en'?'en':'es';
+    $('#make').disabled=true;$('#sync').textContent='Escuchando el video para escribir los subtítulos…';
+    try{
+      let answer;
+      do{answer=await api('/api/subtitles/make',{...base,lang});if(answer.status==='listening')await waits()}while(answer.status==='listening');
+      if(answer.status!=='ok')throw Error();
+      $('#sync').textContent='Subtítulos creados. Pueden tener errores.';
+      await tracks();
+    }catch{$('#sync').textContent='No pude crear los subtítulos.'}
+    $('#make').disabled=false;
+  };
   $('#source').onchange=e=>{
     localStorage.setItem('fubol-source:'+key,e.target.value);
     custom=null;$('#sync').textContent='';load(e.target.value);
@@ -128,13 +146,18 @@ export async function mount(core,prefs,api,msg){
     for(const track of wanted){
       const name={es:'Español',en:'Inglés',custom:'Archivo'}[track];
       // Tracks that travel inside the file already match it.
-      if(!asked&&(localStorage.getItem(optOut(track))||used[track]==='embedded'))continue;
+      if(!asked&&(localStorage.getItem(optOut(track))||used[track]==='embedded'||used[track]==='made'))continue;
       if(!raw[track]){if(asked)lines.push(name+': sin pista.');continue}
       localStorage.removeItem(optOut(track));
       $('#sync').textContent='Escuchando el audio para sincronizar…';
       let answer;
       try{
-        answer=own?await localSync(raw[track]):await api('/api/subtitles/autosync',{...base,...(track==='custom'?{lang:'es',text:raw.custom}:{lang:track,source:used[track]})},'POST',60000);
+        const ask=()=>api('/api/subtitles/autosync',{...base,...(track==='custom'?{lang:'es',text:raw.custom}:{lang:track,source:used[track]})},'POST',60000);
+        answer=own?await localSync(raw[track]):await ask();
+        while(answer.status==='listening'&&run===generation){
+          $('#sync').textContent='El audio solo no alcanza: escuchando lo que se dice…';
+          await waits();answer=await ask();
+        }
       }catch{answer=recall(track)??{status:'error'}}
       if(run!==generation)return;
       if(answer.status==='ok'){
@@ -148,7 +171,7 @@ export async function mount(core,prefs,api,msg){
     if(lines.length)$('#sync').textContent=lines.join(' ');
   }
   $('#lang').onchange=e=>{
-    language=e.target.value;localStorage.setItem('fubol-demo-language',language);
+    language=e.target.value;localStorage.setItem('fubol-demo-language',language);localStorage.setItem('fubol-language:'+key,language);
     custom=null;generation++;$('#sync').textContent='';renderTrack();
     $('#source').value=used[language==='en'?'en':'es']??'';
     if(!own&&!live)autosync(false);
@@ -157,8 +180,11 @@ export async function mount(core,prefs,api,msg){
     const file=e.target.files[0];if(!file)return;
     try{
       if(file.size>196608)throw Error();
-      const parsed=parse(await file.text());if(!parsed.length)throw Error();
-      custom=parsed;raw.custom=await file.text();delete aligned.custom;generation++;language='es';renderTrack();
+      // Old files are often not UTF-8.
+      const bytes=await file.arrayBuffer();let text;
+      try{text=new TextDecoder('utf-8',{fatal:true}).decode(bytes)}catch{text=new TextDecoder('windows-1252').decode(bytes)}
+      const parsed=parse(text);if(!parsed.length)throw Error();
+      custom=parsed;raw.custom=text;delete aligned.custom;generation++;language='es';renderTrack();
       $('#sync').textContent=own?'Usando tu archivo. Nada sale de este dispositivo.':'Usando tu archivo. Si lo sincronizás, el texto se envía a tu servidor local.';
     }catch{$('#sync').textContent='No pudimos leer los subtítulos. Usá SRT o VTT de hasta 192 KiB.'}
   };
@@ -175,8 +201,11 @@ export async function mount(core,prefs,api,msg){
   };
   $('#autosync').onclick=()=>autosync(true);
   const startTracks=tracks();
+  let jumped;
   function seek(to){
     if(!Number.isFinite(v.duration))return;
+    // Where a far jump began, to undo it.
+    if(Math.abs(to-v.currentTime)>20)jumped=v.currentTime;
     v.currentTime=Number(call('seek',{x:Math.round(to*1000),y:Math.round(v.duration*1000)}))/1000;
     paint();
   }
@@ -258,15 +287,39 @@ export async function mount(core,prefs,api,msg){
     waiting=0;
   };
   document.addEventListener('keydown',e=>{
-    if(e.target.closest('input,select,button,textarea,a,summary')||e.ctrlKey||e.altKey||e.metaKey)return;
-    if([' ','Enter','k'].includes(e.key))$('#play').click();
-    else if(['ArrowLeft','ArrowRight'].includes(e.key))seek(v.currentTime+(e.key==='ArrowLeft'?-5:5));
+    if(e.target.closest('input,select,button,textarea,a,summary')||e.altKey)return;
+    if(e.ctrlKey||e.metaKey){
+      if(e.key!=='z'||jumped===undefined)return;
+      seek(jumped);
+    }
+    else if([' ','Enter','k'].includes(e.key))$('#play').click();
+    else if(['ArrowLeft','ArrowRight'].includes(e.key))seek(v.currentTime+(e.key==='ArrowLeft'?-1:1)*(e.shiftKey?60:10));
+    else if(['ArrowUp','ArrowDown'].includes(e.key))v.volume=Math.min(1,Math.max(0,v.volume+(e.key==='ArrowUp'?.1:-.1)));
+    else if(/^[0-9]$/.test(e.key)&&Number.isFinite(v.duration))seek(v.duration*Number(e.key)/10);
+    else if(e.key==='c'){
+      const last=localStorage.getItem('fubol-shown')||'es';
+      if(language!=='off')localStorage.setItem('fubol-shown',language);
+      $('#lang').value=language==='off'?last:'off';$('#lang').onchange({target:$('#lang')});
+    }
+    else if(e.key==='p')$('#pip').click();
+    else if(e.key==='n'&&nextEpisode)location.assign(nextEpisode.href);
+    else if(e.key==='x'&&upNext){clearTimeout(upNext);upNext=0;state('Te quedás en este capítulo.')}
     else if(e.key==='m')$('#mute').click();
     else if(e.key==='f')$('#full').click();
     else if(e.key==='['||e.key===']')document.querySelector('[data-shift="'+(e.key==='['?-100:100)+'"]')?.click();
     else return;
     e.preventDefault();
   });
+  const nextEpisode=document.querySelector('#next');
+  let upNext=0;
+  v.onended=()=>{
+    if(!nextEpisode)return;
+    state('El próximo capítulo empieza en 8 segundos. X para quedarte.');
+    upNext=setTimeout(()=>location.assign(nextEpisode.href),8000);
+  };
+  const size=$('#size');
+  const resize=()=>{$('#captions').dataset.size=size.value;localStorage.setItem('fubol-size',size.value)};
+  size.value=localStorage.getItem('fubol-size')||'normal';resize();size.onchange=resize;
   document.addEventListener('visibilitychange',()=>{if(document.hidden)save(true)});
   window.addEventListener('pagehide',()=>{
     save(true);

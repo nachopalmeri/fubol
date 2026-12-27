@@ -48,6 +48,15 @@ test('own video plays with its own and sidecar subtitle tracks',async()=>{
   assert.deepEqual(tracks.map(t=>t.source+':'+t.lang),['embedded:es','library:es','embedded:en']);
   assert.ok((await call('/api/subtitles/proxy?id='+id+'&lang=es')).body.includes('Hola'));
 });
+test('an upper-case extension still plays',async()=>{
+  copyFileSync(join(runtime,'sea.mp4'),join(folder,'CAMARA.MP4'));
+  await shut();app=await open();
+  cookie=(await fetch(app.origin+'/')).headers.get('set-cookie').split(';')[0];
+  const {library}=(await call('/api/view')).body;
+  const camera=library.find(v=>v.title==='CAMARA');
+  assert.equal((await fetch(app.origin+'/media/'+camera.id+'.mp4',{headers:{cookie}})).status,200);
+  rmSync(join(folder,'CAMARA.MP4'));
+});
 test('family links survive a restart and still limit what is visible',async()=>{
   const {code}=(await call('/api/admin/links',{body:{scope:'live'}})).body;
   await shut();app=await open();

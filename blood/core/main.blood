@@ -296,7 +296,10 @@ priv fn card(item: Item, r: Request) -> str {
     let saved = r.saved.contains("|${item.id}|")
     let mark = if saved { "♥" } else { "♡" }
     let label = if saved { "Quitar de favoritos" } else { "Guardar en favoritos" }
-    let play = if r.flags.contains("|${item.id}|") { "Seguir viendo" } else { item.detail.clone() }
+    let play = item.detail.clone()
+    for flag in r.flags.split("|") {
+        if flag.starts_with("${item.id}=") { play = "Quedan ${flag.split("=")[1]} min" }
+    }
     let title = escape(item.title)
     "<article><a href='${item.path}'>${poster(item.id)}<h3>$title</h3><small>$play</small></a><button class='heart' data-fav='${item.id}' aria-label='$label · $title' aria-pressed='$saved'>$mark</button></article>"
 }
@@ -305,7 +308,7 @@ priv fn shelf(r: Request, kind: str, heading: str) -> str {
     let list = ""
     for item in selected(r) {
         if kind == "saved" && !r.saved.contains("|${item.id}|") { continue }
-        if kind == "resume" && !r.flags.contains("|${item.id}|") { continue }
+        if kind == "resume" && !r.flags.contains("|${item.id}=") { continue }
         if kind == "media" && item.kind == "live" { continue }
         if kind == "movie" && item.kind != "movie" { continue }
         if kind == "series" && item.kind != "series" { continue }
@@ -327,7 +330,7 @@ priv fn live_panel(r: Request) -> str {
 priv fn player(item: Item, episode: i64) -> str {
     let back = if item.kind == "live" { "/live" } else { "/" }
     let title = escape(if item.kind == "series" { "${item.title} · Capítulo $episode" } else { item.title.clone() })
-    let link = if item.kind == "series" && episode == 1 { "<a href='/watch/series/horizonte?episode=2'>Siguiente capítulo →</a>" } else { "" }
+    let link = if item.kind == "series" && episode == 1 { "<a id='next' href='/watch/series/horizonte?episode=2'>Siguiente capítulo →</a>" } else { "" }
     let controls = if item.kind == "live" {
         "<button id='edge'>Ir al vivo</button><button id='switch'>Cambiar copia</button>"
     } else {
@@ -337,7 +340,7 @@ priv fn player(item: Item, episode: i64) -> str {
 }
 
 priv fn subtitle_panel() -> str {
-    "<aside><h2>Subtítulos</h2><label>Idioma<select id='lang'><option value='es'>Español</option><option value='en'>Inglés</option><option value='dual'>Español e inglés</option><option value='off'>Sin subtítulos</option></select></label><label>Origen<select id='source'></select></label><label>Archivo local SRT, VTT o ASS<input type='file' id='subs' accept='.srt,.vtt,.ass,.ssa'></label><h3>Sincronización</h3><div class='shift'><button data-shift='-100' aria-label='Adelantar 100 ms'>−</button><output id='offset'>0 ms</output><button data-shift='100' aria-label='Retrasar 100 ms'>+</button></div><p>Un valor positivo retrasa el texto.</p><button id='autosync'>Sincronizar con el audio</button><button id='reset'>Restablecer</button><p role='status' id='sync'></p><details><summary>Diálogos</summary><div id='transcript'></div></details></aside>"
+    "<aside><h2>Subtítulos</h2><label>Idioma<select id='lang'><option value='es'>Español</option><option value='en'>Inglés</option><option value='dual'>Español e inglés</option><option value='off'>Sin subtítulos</option></select></label><label>Origen<select id='source'></select></label><label>Tamaño<select id='size'><option value='small'>Chico</option><option value='normal'>Normal</option><option value='large'>Grande</option><option value='huge'>Muy grande</option></select></label><button id='make' hidden>Crear subtítulos escuchando el video</button><label>Archivo local SRT, VTT o ASS<input type='file' id='subs' accept='.srt,.vtt,.ass,.ssa'></label><h3>Sincronización</h3><div class='shift'><button data-shift='-100' aria-label='Adelantar 100 ms'>−</button><output id='offset'>0 ms</output><button data-shift='100' aria-label='Retrasar 100 ms'>+</button></div><p>Un valor positivo retrasa el texto.</p><button id='autosync'>Sincronizar con el audio</button><button id='reset'>Restablecer</button><p role='status' id='sync'></p><details><summary>Diálogos</summary><div id='transcript'></div></details></aside>"
 }
 
 priv fn page(r: Request) -> str {

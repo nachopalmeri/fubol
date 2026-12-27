@@ -97,9 +97,12 @@ tracks through. Fixing it needs a better speech detector, not other numbers.
 FLEURS rejections are mostly the passages with overlapped sentences and the
 two-cut case.
 
-Same subset through ffsubsync 0.5.1: 14 of 21 right tracks within 500 ms, 7
-moved wrongly, and 7 of 7 wrong tracks applied. On the AMI cases it got 6 of 9
-right, where Blood accepts none.
+On a 21-case subset (late, frame rate and two cuts per source), Blood applied 8,
+all within 50 ms, none on AMI. ffsubsync 0.5.1 **with its defaults** put 14 within
+500 ms; the other 7 were wrong or could not be measured (3 changed the line
+count), and it moved 7 of 7 wrong tracks. This is not how `web/` runs it: the app
+uses a constant offset, no frame-rate fix, and confidence and agreement gates, so
+it would do neither as well nor as badly. That configuration was not measured.
 
 FLEURS timelines are assembled by the script and their speech limits come from
 measured energy, which favours the aligner. AMI limits come from human word

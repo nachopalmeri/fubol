@@ -8,6 +8,7 @@ import {readFileSync,existsSync,createReadStream,statSync,mkdirSync,readdirSync}
 import {join,resolve} from 'node:path';
 import {connect} from './public/bridge.mjs';
 import {aligner} from './public/sync.mjs';
+import {listener,wslRecognizer} from './listen.mjs';
 import {embedded,fingerprint,providerBase,offers,download} from './subtitles.mjs';
 const MAX_QUEUE=4,MAX_STORED=40;
 const root=import.meta.dirname, pub=join(root,'public'), runtime=join(root,'.runtime');
@@ -53,10 +54,10 @@ function alignWorker(wasm){
     worker.on('exit',()=>{worker=undefined;for(const job of waiting.values())job.no(Error('align'));waiting.clear()});
   }
   return{
-    sync(loud,track){
+    sync(loud,track,heard){
       if(waiting.size>=MAX_QUEUE)reject(429);
       if(!worker)boot();
-      return new Promise((ok,no)=>{const id=next++;waiting.set(id,{ok,no});worker.postMessage({id,loud,track})});
+      return new Promise((ok,no)=>{const id=next++;waiting.set(id,{ok,no});worker.postMessage({id,loud,track,heard})});
     },
     close:()=>worker?.terminate(),
   };
@@ -91,7 +92,7 @@ const mime={mjs:'text/javascript',js:'text/javascript',html:'text/html',css:'tex
 // The app's own files are text or WebAssembly: they travel compressed.
 const packed=new Map();
 function compressed(req,res,path){
-  if(!/\bbr\b/.test(req.headers['accept-encoding']||''))return file(req,res,path);
+  if(!/\bbr\b/.test(req.headers['accept-encoding']||'')||!existsSync(path))return file(req,res,path);
   const {mtimeMs}=statSync(path),key=path+':'+mtimeMs;
   if(!packed.has(key))packed.set(key,brotliCompressSync(readFileSync(path),{params:{[constants.BROTLI_PARAM_QUALITY]:9}}));
   const body=packed.get(key);
@@ -102,7 +103,7 @@ function compressed(req,res,path){
 }
 function file(req,res,path){
   if(!existsSync(path))reject(404);
-  const total=statSync(path).size, ext=path.split('.').pop();
+  const total=statSync(path).size, ext=path.split('.').pop().toLowerCase();
   res.setHeader('Content-Type',mime[ext]);
   if(!['html','m3u8','mp4','ts','vtt'].includes(ext))res.setHeader('Cache-Control','private, no-cache');
   let start=0,end=total-1;
@@ -130,7 +131,8 @@ function shelve(folder){
     path:join(folder,e.name),
   }));
 }
-export async function start({port=3001,memory=false,admin=false,hls,delay=15,fail=()=>false,subtitleProvider='',library='',database=''}={}){
+export async function start({port=3001,memory=false,admin=false,hls,delay=15,fail=()=>false,subtitleProvider='',library='',database='',recognize,transcripts=join(runtime,'heard')}={}){
+  const ears=recognize?listener(recognize,transcripts):null;
   const providerUrl=providerBase(subtitleProvider);
   const wasm=readFileSync(join(pub,'fubol.wasm'));
   const [core,align]=await Promise.all([connect(wasm),aligner(wasm)]);
@@ -289,25 +291,27 @@ export async function start({port=3001,memory=false,admin=false,hls,delay=15,fai
       // A provider's candidate is only trusted once the audio agrees with it.
       const offered=(name,id,lang)=>cached('provider:'+edition(name)+':'+id+':'+lang,3600000,async()=>{
         if(!providerUrl)return null;
-        try{
           const {size}=statSync(video(name)),hash=await fingerprint(video(name),size,align.oshash);
           if(!hash)return null;
           stats.provider++;
           const list=JSON.parse(core('rank',{text:await offers(providerUrl,{kind:item(id).kind==='series'?'series':'movie',id,hash,size}),query:lang}));
           let unverified=null;
           for(const address of list){
-            const track=await download(providerUrl,address);
+            // One bad link must not lose the other candidates.
+            const track=await download(providerUrl,address).catch(()=>null);
+            if(track===null)continue;
             const answer=await jobs.sync(await loudnessOf(name),track);
             if(answer.status==='ok')return{text:track,verified:true};
             // A silent video cannot confirm anything: offer it, never pick it.
             if(answer.status==='no-speech')unverified??={text:track,verified:false};
           }
           return unverified;
-        }catch{return null}
       });
+      const inTime=(promise,ms)=>Promise.race([promise,new Promise(ok=>setTimeout(ok,ms).unref())]).catch(()=>null);
       const trackText=async(name,id,lang,source)=>{
         if(source==='embedded')return(await inside(name))[lang]??reject(404);
-        if(source==='provider')return(await offered(name,id,lang))?.text??reject(404);
+        if(source==='provider')return(await offered(name,id,lang).catch(()=>null))?.text??reject(404);
+        if(source==='made')return ears?.has(edition(name),lang)?ears.heard(video(name),edition(name),lang).text:reject(404);
         if(source!=='library')reject(400);
         const path=sidecar(name,lang);
         return existsSync(path)&&statSync(path).size<=196608?readFileSync(path,'utf8'):reject(404);
@@ -317,11 +321,19 @@ export async function start({port=3001,memory=false,admin=false,hls,delay=15,fai
         const inFile=await inside(name).catch(()=>({})),tracks=[];
         for(const lang of ['es','en']){
           if(inFile[lang])tracks.push({source:'embedded',lang,verified:true});
-          const found=await offered(name,id,lang);
+          const found=await inTime(offered(name,id,lang),6000);
           if(found)tracks.push({source:'provider',lang,verified:found.verified});
+          if(ears?.has(edition(name),lang))tracks.push({source:'made',lang,verified:true});
           if(existsSync(sidecar(name,lang)))tracks.push({source:'library',lang,verified:true});
         }
-        return json({tracks});
+        return json({tracks,canListen:!!ears});
+      }
+      // Subtitles written by listening to the video, for when there are none.
+      if(p==='/api/subtitles/make'&&req.method==='POST'){
+        const data=await input(req),name=media(data.id,Number(data.episode||1)),lang=language(data.lang);
+        if(!ears)reject(404);
+        const found=ears.heard(video(name),edition(name),lang);
+        return json({status:found?found.failed?'error':'ok':'listening'});
       }
       if(get&&p==='/api/subtitles/proxy'){
         const id=q.get('id'),name=media(id,Number(q.get('episode')||1));
@@ -336,7 +348,16 @@ export async function start({port=3001,memory=false,admin=false,hls,delay=15,fai
         const key='align:'+edition(name)+':'+digest(track);
         const stored=prefs()[key];
         if(stored)return json({...stored,cached:true});
-        const answer=await jobs.sync(await loudnessOf(name),track);
+        let answer=await jobs.sync(await loudnessOf(name),track);
+        // The audio alone was not sure: compare with what a recognizer hears.
+        if(answer.status==='low-confidence'&&ears&&['es','en'].includes(data.lang)){
+          const found=ears.heard(video(name),edition(name),data.lang);
+          if(!found)return json({status:'listening'});
+          if(found.text){
+            const second=await jobs.sync(await loudnessOf(name),track,found.text);
+            if(second.status==='ok')answer={...second,by:'words'};
+          }
+        }
         if(answer.status==='ok'){put.run(viewer,key,JSON.stringify(answer));trim.run(viewer,MAX_STORED)}
         return json({...answer,cached:false});
       }
@@ -372,7 +393,7 @@ export async function start({port=3001,memory=false,admin=false,hls,delay=15,fai
           if(!Number.isSafeInteger(data.offsetMs)||Math.abs(data.offsetMs)>600000||!['es','en','dual','off'].includes(data.lang))reject(400);
           if(data.on!==undefined&&(typeof data.on!=='string'||data.on.length>600))reject(400);
           const source=data.source??'library';
-          if(typeof source!=='string'||!/^(embedded|provider|library)(\+(embedded|provider|library))?$/.test(source))reject(400);
+          if(typeof source!=='string'||!/^(embedded|provider|made|library)(\+(embedded|provider|made|library))?$/.test(source))reject(400);
           value={offsetMs:Number(core('offset',{x:data.offsetMs})),lang:data.lang,on:data.on||''};k='sync:'+key+':'+data.lang+':'+source;
         }else{if(typeof data.saved!=='boolean')reject(400);value=data.saved;k='fav:'+show.id}
         if(k.startsWith('progress:')&&!value.position)clear.run(viewer,k);
@@ -391,6 +412,7 @@ export async function start({port=3001,memory=false,admin=false,hls,delay=15,fai
 }
 if(process.argv[1]&&resolve(process.argv[1])===import.meta.filename){
   const hls=process.env.FUBOL_DEMO_HLS||join(root,'../web/node_modules/hls.js/dist/hls.light.min.js');
-  const {origin}=await start({port:Number(process.env.FUBOL_DEMO_PORT||3001),admin:process.argv.includes('--admin-demo'),hls,subtitleProvider:process.env.FUBOL_SUBS_PROVIDER,library:process.env.FUBOL_LIBRARY});
+  const {origin}=await start({port:Number(process.env.FUBOL_DEMO_PORT||3001),admin:process.argv.includes('--admin-demo'),hls,subtitleProvider:process.env.FUBOL_SUBS_PROVIDER,library:process.env.FUBOL_LIBRARY,
+    recognize:process.env.FUBOL_LISTEN?wslRecognizer(process.env.FUBOL_LISTEN,process.env.FUBOL_LISTEN_MODEL):undefined});
   console.log('Fubol local · '+origin);
 }

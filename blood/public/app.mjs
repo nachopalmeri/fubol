@@ -58,7 +58,8 @@ async function run(){
   const params=new URLSearchParams(location.search);
   const route=location.pathname,episode=Number(params.get('episode'))||1;
   const saved=Object.keys(prefs).filter(k=>k.startsWith('fav:')&&prefs[k]).map(k=>k.slice(4));
-  const active=Object.keys(prefs).filter(k=>k.startsWith('progress:')&&prefs[k].position>0).map(k=>prefs[k].id);
+  // id=minutes left
+  const active=Object.entries(prefs).filter(([k,p])=>k.startsWith('progress:')&&p.position>0).map(([,p])=>p.id+'='+Math.max(1,Math.round((p.duration-p.position)/60)));
   $('#root').innerHTML=core('page',{role,scope,route,library,query:route==='/buscar'?(params.get('q')||'').slice(0,100):'',ready,x:[1,2].includes(episode)?episode:1,saved:'|'+saved.join('|')+'|',flags:'|'+active.join('|')+'|'});
   document.title=($('h1')?.textContent||$('h2')?.textContent||'Inicio')+' · Fubol';
   if($('video')){const {mount}=await import('./player.mjs');await mount(core,prefs,api,msg)}

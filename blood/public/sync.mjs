@@ -38,6 +38,17 @@ export async function aligner(bytes){
       return JSON.parse(decoder.decode(new Uint8Array(e.memory.buffer,out,size)));
     });
   }
+  // heard: what the recognizer wrote for the same audio, as SRT.
+  function anchor(loud,trackText,heardText){
+    const track=encoder.encode(trackText),heard=encoder.encode(heardText);
+    if(track.length>196608||heard.length>1<<20)throw RangeError('Subtítulos demasiado grandes');
+    return using(held=>{
+      const a=put(loud,held),b=put(track,held),c=put(heard,held),out=scratch(16384,held);
+      const size=e.fubol_anchor(a,loud.length,b,track.length,c,heard.length,out,16384);
+      if(size<0)throw Error('No se pudo alinear');
+      return JSON.parse(decoder.decode(new Uint8Array(e.memory.buffer,out,size)));
+    });
+  }
   // data: [file size, 8 bytes LE][first 64 KiB][last 64 KiB]
   function oshash(data){
     return using(held=>{
@@ -46,7 +57,7 @@ export async function aligner(bytes){
       return decoder.decode(new Uint8Array(e.memory.buffer,out,16));
     });
   }
-  return{levels,sync,oshash};
+  return{levels,sync,anchor,oshash};
 }
 // Turns another subtitle track into a speech signal, for track-to-track alignment.
 export function levelsFromCues(cues){

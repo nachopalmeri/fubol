@@ -159,10 +159,40 @@ const levels=pcm=>align.levels(new Uint8Array(pcm.buffer,pcm.byteOffset,pcm.leng
 const pct=(list,q)=>[...list].sort((a,b)=>a-b)[Math.min(list.length-1,Math.floor(list.length*q))]??0;
 const errors=(got,truth,key)=>got.map((c,i)=>Math.round(Math.abs(c[key]-truth[i][key])));
 const rows=[];
-function measure(meta,loud,truth,track){
+// With FUBOL_LISTEN set, a track the audio alone refuses gets a second chance
+// against what a speech recognizer heard (one transcript per recording).
+const listen=process.env.FUBOL_LISTEN==='1';
+const posix=path=>path.replace(/^([A-Za-z]):/,(_,d)=>'/mnt/'+d.toLowerCase()).replaceAll('\\','/');
+const wavFile=(path,pcm)=>{
+  const head=Buffer.alloc(44);
+  head.write('RIFF',0);head.writeUInt32LE(36+pcm.length*2,4);head.write('WAVEfmt ',8);head.writeUInt32LE(16,16);head.writeUInt16LE(1,20);head.writeUInt16LE(1,22);
+  head.writeUInt32LE(16000,24);head.writeUInt32LE(32000,28);head.writeUInt16LE(2,32);head.writeUInt16LE(16,34);head.write('data',36);head.writeUInt32LE(pcm.length*2,40);
+  writeFileSync(path,Buffer.concat([head,Buffer.from(pcm.buffer,pcm.byteOffset,pcm.length*2)]));
+};
+function transcribe(name,pcm,language){
+  const folder=join(dir,'heard');mkdirSync(folder,{recursive:true});
+  const out=join(folder,name.replaceAll(' ','-')+'.srt');
+  if(existsSync(out))return readFileSync(out,'utf8');
+  const wav=out+'.wav';wavFile(wav,pcm);
+  const home=process.env.FUBOL_SDK||'/home/'+(process.env.FUBOL_WSL_USER||process.env.USERNAME.toLowerCase())+'/fubol-blood25';
+  const once=()=>spawnSync('wsl.exe',['-d','Ubuntu','--',home+'/fubol-listen',home+'/models/ggml-tiny.bin',posix(wav),'--language',language],{maxBuffer:1<<26,windowsHide:true,env:{...process.env,MSYS_NO_PATHCONV:'1'}});
+  let run=once();
+  if(run.status!==0){console.log('retrying',name,run.status,String(run.stderr).slice(-300));run=once()}
+  if(run.status===0)rmSync(wav);
+  if(run.status!==0)throw Error('transcribe '+name+' exit '+run.status+' '+String(run.stderr).slice(-600));
+  writeFileSync(out,run.stdout);
+  return run.stdout.toString('utf8');
+}
+function measure(meta,loud,truth,track,heard){
   const text=vtt(track),began=performance.now();
-  const answer=align.sync(loud,text),ms=Math.round(performance.now()-began);
-  const row={...meta,lines:track.length,status:answer.status,ms,quality:answer.quality,matched:answer.matched,onbeat:answer.onbeat,margin:answer.margin,segments:answer.segments?.length,ratio:answer.num+'/'+answer.den,first:answer.segments?.[0]?.offset};
+  let answer=align.sync(loud,text),by='audio';
+  if(heard&&answer.status!=='ok'){
+    const second=align.anchor(loud,text,heard);
+    if(second.status==='ok'){answer=second;by='words'}
+    else answer={...answer,ties:second.quality,agree:second.matched};
+  }
+  const ms=Math.round(performance.now()-began);
+  const row={...meta,by,lines:track.length,status:answer.status,ms,ties:answer.ties,agree:answer.agree,quality:answer.quality,matched:answer.matched,onbeat:answer.onbeat,margin:answer.margin,segments:answer.segments?.length,ratio:answer.num+'/'+answer.den,first:answer.segments?.[0]?.offset};
   if(answer.status==='ok'){
     const got=JSON.parse(core('retime',{text,x:answer.num,y:answer.den,query:JSON.stringify(answer.segments)}));
     const start=errors(got,truth,'start'),end=errors(got,truth,'end');
@@ -205,19 +235,22 @@ const passages={dev:[],test:[0,1,2,3]};
 for(const split of ['dev','test']){
   if(only!=='all'&&only!==split)continue;
   const sources=[];
-  for(const meeting of meetings[split])sources.push({name:meeting,set:'ami',langs:['en'],cues:meetingCues(meeting),pcm:()=>decode(join(dir,'ami',meeting+'.headset.wav')),far:join(dir,'ami',meeting+'.far.wav')});
+  for(const meeting of meetings[split])sources.push({name:meeting,set:'ami',audio:'en',langs:['en'],cues:meetingCues(meeting),pcm:()=>decode(join(dir,'ami',meeting+'.headset.wav')),far:join(dir,'ami',meeting+'.far.wav')});
   for(const k of passages[split]){
     const audio=k%2?'es':'en',made=timeline(audio,k,k>=2);
-    sources.push({name:`fleurs-${k} ${audio} audio${k>=2?' overlapping':''}`,set:'fleurs',langs:['es','en'],cues:made.cues,pcm:()=>made.pcm});
+    sources.push({name:`fleurs-${k} ${audio} audio${k>=2?' overlapping':''}`,set:'fleurs',audio,langs:['es','en'],cues:made.cues,pcm:()=>made.pcm});
   }
   // Wrong tracks are borrowed from the other recordings of the split, or for the
   // single dev meeting from a FLEURS passage no test uses.
   const strangers=sources.length>1?null:timeline("en",4).cues;
   for(const [i,source] of sources.entries()){
-    const pcm=source.pcm(),loud=levels(pcm),base={split,set:source.set,source:source.name};
+    const pcm=source.pcm(),loud=levels(pcm),base={split,set:source.set,source:source.name,audio:source.audio};
+    const heard=listen?transcribe(source.name,pcm,source.audio):null;
+    // Words only help a track written in the language that is spoken.
+    const words=lang=>lang===source.audio?heard:null;
     for(const lang of source.langs){
       const truth=shown(source.cues,lang);
-      for(const [kind,hurt] of Object.entries(damage))measure({...base,family:'timing',kind,lang},loud,truth,hurt(truth));
+      for(const [kind,hurt] of Object.entries(damage))measure({...base,family:'timing',kind,lang},loud,truth,hurt(truth),words(lang));
     }
     const lang=source.langs[0],truth=shown(source.cues,lang);
     for(const kind of ['late','drift25','twocuts'])compare({...base,family:'timing',kind,lang},pcm,truth,damage[kind](truth));
@@ -225,20 +258,21 @@ for(const split of ['dev','test']){
     for(const hop of [1,2]){
       const other=strangers?(hop===1?strangers:strangers.slice(20)):sources[(i+hop)%sources.length].cues;
       const wrong=shown(other.map(c=>({...c,en:c.en,es:c.es??c.en})),lang);
-      measure({...base,family:'wrong',kind:'other recording '+hop,lang,wrong:true},loud,truth,wrong);
+      measure({...base,family:'wrong',kind:'other recording '+hop,lang,wrong:true},loud,truth,wrong,words(lang));
     }
     // Another edition: the first half matches, then the film goes elsewhere.
     const other=shown(strangers??sources[(i+1)%sources.length].cues.map(c=>({...c,es:c.es??c.en})),lang);
     const half=Math.floor(truth.length/2),shift=truth[half].start-(other[0]?.start??0);
     const edition=[...truth.slice(0,half),...other.slice(0,truth.length-half).map(c=>move(c,shift))];
-    measure({...base,family:'wrong',kind:'other edition (half)',lang,wrong:true},loud,truth.slice(0,edition.length),edition);
+    measure({...base,family:'wrong',kind:'other edition (half)',lang,wrong:true},loud,truth.slice(0,edition.length),edition,words(lang));
     for(const kind of ['white','babble'])for(const snr of [15,10,5,0]){
-      measure({...base,family:'noise',kind:kind+' '+snr+' dB',lang},levels(noisy(pcm,snr,kind)),truth,damage.late(truth));
+      const dirty=noisy(pcm,snr,kind);
+      measure({...base,family:'noise',kind:kind+' '+snr+' dB',lang},levels(dirty),truth,damage.late(truth),listen&&lang===source.audio?transcribe(source.name+' '+kind+' '+snr,dirty,source.audio):null);
     }
     if(source.far&&existsSync(source.far)){
-      const far=levels(decode(source.far));
-      for(const kind of ['none','late','drift25','twocuts'])measure({...base,family:'far mic',kind,lang},far,truth,damage[kind](truth));
-      measure({...base,family:'wrong',kind:'far mic, other recording',lang,wrong:true},far,truth,shown(strangers??sources[(i+1)%sources.length].cues.map(c=>({...c,es:c.es??c.en})),lang));
+      const distant=decode(source.far),far=levels(distant),farHeard=listen?transcribe(source.name+' far',distant,source.audio):null;
+      for(const kind of ['none','late','drift25','twocuts'])measure({...base,family:'far mic',kind,lang},far,truth,damage[kind](truth),farHeard);
+      measure({...base,family:'wrong',kind:'far mic, other recording',lang,wrong:true},far,truth,shown(strangers??sources[(i+1)%sources.length].cues.map(c=>({...c,es:c.es??c.en})),lang),farHeard);
     }
   }
 }
@@ -271,4 +305,4 @@ if(rival){
   rmSync(scratch,{recursive:true,force:true});
 }
 mkdirSync(join(root,'evidence'),{recursive:true});
-writeFileSync(join(root,'evidence',only==='all'?'corpus.json':'corpus-'+only+'.json'),JSON.stringify(report,null,1)+'\n');
+writeFileSync(join(root,'evidence',(listen?'corpus-words':'corpus')+(only==='all'?'':'-'+only)+'.json'),JSON.stringify(report,null,1)+'\n');

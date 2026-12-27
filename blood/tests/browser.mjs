@@ -71,6 +71,18 @@ try{
   assert.equal(await page.locator('#offset').textContent(),'+100 ms');
   await page.keyboard.press('[');
   await page.selectOption('#lang','es');
+  await page.selectOption('#size','huge');
+  assert.equal(await page.locator('#captions').getAttribute('data-size'),'huge');
+  await page.selectOption('#size','normal');
+  await page.locator('video').evaluate(()=>document.activeElement.blur());
+  await at(5000);
+  const time=()=>page.locator('video').evaluate(v=>v.currentTime);
+  await page.keyboard.press('5');await page.waitForTimeout(150);
+  assert.ok(await time()>100,'5 goes to the middle');
+  await page.keyboard.press('Control+z');await page.waitForTimeout(150);
+  assert.ok(Math.abs(await time()-5)<2,'the far jump is undone');
+  await page.keyboard.press('c');assert.equal(await page.locator('#lang').inputValue(),'off');
+  await page.keyboard.press('c');assert.equal(await page.locator('#lang').inputValue(),'es');
   const began=Date.now();
   await page.selectOption('#source','library');
   await done('Español: sincronizado');

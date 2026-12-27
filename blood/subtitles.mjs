@@ -22,7 +22,9 @@ export async function embedded(path){
   const found={};
   for(const [index,stream] of (report.streams||[]).entries()){
     const lang=LANG[stream.tags?.language];
-    if(lang&&!found[lang]&&TEXT_CODECS.has(stream.codec_name))found[lang]=await run('ffmpeg',['-nostdin','-v','error','-i',path,'-map','0:s:'+index,'-f','webvtt','pipe:1'],LIMIT);
+    if(!lang||found[lang]||!TEXT_CODECS.has(stream.codec_name))continue;
+    // A broken or oversized track must not take the others with it.
+    try{found[lang]=await run('ffmpeg',['-nostdin','-v','error','-i',path,'-map','0:s:'+index,'-f','webvtt','pipe:1'],LIMIT)}catch{}
   }
   return found;
 }
