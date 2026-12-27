@@ -73,29 +73,56 @@ manual buttons are always available. Manual shifts are stored per title,
 language and source. No real provider is connected: no keys, loopback only.
 
 `FUBOL_LIBRARY=<folder>` adds your own `.mp4` files to the catalog. `[` and `]`
-move subtitles by 100 ms, and typing on a list page searches.
+move subtitles by 100 ms, and typing on a list page searches. In the player:
+arrows seek and set volume, 0-9 jump, Ctrl+Z undoes a far jump, `c`, `p`, `n`.
 
-## Real speech (`tools/eval-corpus.mjs`, `evidence/corpus.json`)
+## Real speech (`tools/eval-corpus.mjs`)
 
 AMI Meeting Corpus and FLEURS, both CC BY 4.0, no music, downloaded by
-`tools/corpus-fetch.sh` and not committed. Thresholds are the ones chosen on the
-synthetic fixtures: none was changed after seeing these recordings. Only the AMI
-meeting ES2002a counts as development data; the rest is test.
+`tools/corpus-fetch.sh` and not committed. Test set only (the AMI meeting
+ES2002a is the one recording rules were tuned on). "Right" tracks have the
+timing damaged in a known way or are under noise; accepted means applied.
 
-| Test set | Right tracks accepted | Worst start p95 when accepted | Wrong tracks accepted |
+| Right tracks accepted | Audio only | + words, before review | + words, shipped |
 |---|---|---|---|
-| FLEURS read sentences, ES and EN, clean | 43 of 64 | 50 ms | 0 of 12 |
-| FLEURS with white noise or babble | 9 of 32 | 30 ms | — |
-| AMI meetings, headset mix, noise and far mic | **0 of 60** | — | 0 of 12 |
+| English subtitles, AMI meetings (English audio) | 0 of 60 | 30 of 60 | **10 of 60** |
+| English subtitles, FLEURS English audio | 7 of 16 | 16 of 16 | 16 of 16 |
+| English subtitles, FLEURS Spanish audio | 14 of 16 | 14 of 16 | 14 of 16 |
+| Spanish subtitles, FLEURS Spanish audio | 23 of 32 | 27 of 32 | 27 of 32 |
+| Spanish subtitles, FLEURS English audio | 8 of 32 | 8 of 32 | 8 of 32 |
+| Accepted but off by more than 500 ms (p95) | 0 | 2 | **1** |
+| Wrong tracks accepted | 0 of 24 | 0 of 24 | 0 of 24 |
 
-**On real meetings the automatic sync does not work.** It refuses every track,
-including ones that were already right. On the development meeting the shift it
-found matched the damage, but too few lines start on a clear speech onset (33%,
-60% required) and other shifts score nearly as well. Right and wrong tracks
-overlap on those two measures there, so lowering the thresholds would let wrong
-tracks through. Fixing it needs a better speech detector, not other numbers.
-FLEURS rejections are mostly the passages with overlapped sentences and the
-two-cut case.
+- Audio only: `evidence/corpus.json` (FLEURS 43 of 64 clean, 9 of 32 noisy).
+  Before review: `evidence/corpus-words-before-review.json`. Shipped:
+  `evidence/corpus-words.json`.
+- The one bad accept is a two-cut English FLEURS track with a stretch about
+  15 s off. It was not fixed: that would be tuning on the test set.
+- "Shipped" adds a rule asked by the review: refuse if 12 lines in a row were
+  never heard. It was written before the word results of the test set were read,
+  and costs most of the meeting coverage. It also leaves the development meeting
+  with 0 of 16 accepted. It was not retuned afterwards.
+- Accepted cases are otherwise close: median start p95 10 to 40 ms, worst 158 ms.
+- On AMI with the far microphone nothing is accepted.
+
+**These word results are optimistic.** The test subtitles are word-for-word
+transcripts; real subtitles shorten and rephrase, so fewer words match. The
+script also tells the recognizer the spoken language, while the server lets it
+detect it and translates for English tracks. Neither setup was measured with
+real subtitles. FLEURS timelines are assembled by the script; AMI timing comes
+from human word times. No film, series or dubbed audio has been tried.
+
+## Hearing the video
+
+`bash tools/listen-build.sh` (in WSL) builds Bloodstream's Whisper and fetches
+`ggml-tiny` (78 MB); start the server with `FUBOL_LISTEN=<binary>` and
+`FUBOL_LISTEN_MODEL=<model>`. It runs about 13 times faster than real time on 12
+cores. It is used when the audio check is unsure, and on request to write
+subtitles where there are none (English from any audio, Spanish only from Spanish
+audio). Code from [erik-kroon/bloodstream](https://github.com/erik-kroon/bloodstream)
+(MIT), licence in `listen/`.
+
+## Against ffsubsync
 
 On a 21-case subset (late, frame rate and two cuts per source), Blood applied 8,
 all within 50 ms, none on AMI. ffsubsync 0.5.1 **with its defaults** put 14 within
@@ -135,7 +162,7 @@ original does more, so this is not a like-for-like speed claim.
 |---|---|---|
 | Catalog | four built-in titles plus your own video folder, search | add-on catalogs, metadata, posters for your videos |
 | Player | HLS and MP4, seek, copy fallback, stall handling, progress, keys | multi-audio, quality choice, speed, TV remote and touch gestures |
-| Subtitles | embedded, local provider, sidecar, local file; ES, EN, dual; manual and automatic sync | a real provider, tap-to-sync, sync on real dialogue (see above) |
+| Subtitles | embedded, local provider, sidecar, local file; ES, EN, dual; manual and automatic sync | a real provider, tap-to-sync, reliable sync on meetings and real films (see above) |
 | Live | one synthetic match, agenda, channel matching | real sources, probing, relay, stream proxy |
 | Accounts | local sessions, family links kept in SQLite | real auth |
 | Admin | pause source, create and revoke links | add-ons, sources, debrid, torrent, Letterboxd |

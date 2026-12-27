@@ -1,6 +1,6 @@
 {
- "firstSyncMs": 339,
- "localSyncMs": 425,
+ "firstSyncMs": 429,
+ "localSyncMs": 500,
  "overflowAt390": 0,
  "result": "pass",
  "decodes": 1
