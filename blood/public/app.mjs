@@ -1,0 +1,61 @@
+import {connect} from './bridge.mjs';
+const $=s=>document.querySelector(s);
+export async function api(path,body,method=body?'POST':'GET'){
+  const res=await fetch(path,{method,headers:body?{'Content-Type':'application/json'}:{},body:body?JSON.stringify(body):undefined,keepalive:method==='POST',signal:AbortSignal.timeout(8000)});
+  if(!res.ok)throw Error('No pudimos completar la operación. Volvé a intentar.');
+  return res.json();
+}
+const msg=text=>$('#notice').textContent=text;
+async function run(){
+  const [core,view]=await Promise.all([fetch('/fubol.wasm').then(r=>r.arrayBuffer()).then(connect),api('/api/view')]);
+  const {prefs,ready,scope,role}=view;
+  const params=new URLSearchParams(location.search);
+  const route=location.pathname,episode=Number(params.get('episode'))||1;
+  const saved=Object.keys(prefs).filter(k=>k.startsWith('fav:')&&prefs[k]).map(k=>k.slice(4));
+  const active=Object.keys(prefs).filter(k=>k.startsWith('progress:')&&prefs[k].position>0).map(k=>prefs[k].id);
+  $('#root').innerHTML=core('page',{role,scope,route,query:route==='/buscar'?(params.get('q')||'').slice(0,100):'',ready,x:[1,2].includes(episode)?episode:1,saved:'|'+saved.join('|')+'|',flags:'|'+active.join('|')+'|'});
+  document.title=($('h1')?.textContent||$('h2')?.textContent||'Inicio')+' · Fubol';
+  if($('video')){const {mount}=await import('./player.mjs');await mount(core,prefs,api,msg)}
+  document.querySelectorAll('[data-fav]').forEach(button=>button.onclick=async()=>{
+    const id=button.dataset.fav;
+    await api('/api/favorites',{id,saved:!saved.includes(id)});
+    location.reload();
+  });
+  if($('#login'))$('#login').onsubmit=async e=>{e.preventDefault();await api('/api/auth/link',Object.fromEntries(new FormData(e.target)));location.assign('/')};
+  if($('#logout'))$('#logout').onclick=async()=>{await api('/api/auth/logout',{});location.assign('/entrar')};
+  if($('#demo'))$('#demo').onclick=async()=>{await api('/api/auth/demo',{});location.assign('/')};
+  if($('#toggle'))$('#toggle').onclick=async()=>{await api('/api/admin/sources/local',{enabled:!ready},'PATCH');location.reload()};
+  if($('#invite')){
+    async function links(){
+      const response=await api('/api/admin/links');$('#links').replaceChildren();
+      for(const {code,scope} of response.links){
+        const a=document.createElement('a'),button=document.createElement('button'),row=document.createElement('p');
+        a.href='/f/'+code;a.textContent='Enlace local · '+scope;button.textContent='Revocar';
+        button.onclick=async()=>{await api('/api/admin/links/'+code,null,'DELETE');await links()};
+        row.append(a,' ',button);$('#links').append(row);
+      }
+    }
+    $('#invite').onsubmit=async e=>{e.preventDefault();await api('/api/admin/links',Object.fromEntries(new FormData(e.target)));await links()};
+    await links();
+  }
+  if($('[data-share]'))$('[data-share]').onclick=async()=>{
+    const url=location.origin+'/live?partido=sur';
+    try{await navigator.clipboard.writeText(url);msg('Enlace local copiado.')}catch{msg(url)}
+  };
+  if(route==='/live'){
+    let last=0;
+    const refresh=async()=>{
+      if(document.hidden||Date.now()-last<120000)return;
+      last=Date.now();
+      try{
+        const [schedule,channels]=await Promise.all([api('/api/live/events'),api('/api/live/channels')]);
+        if(Boolean(channels.total)!==ready)return location.reload();
+        if(!schedule.fixtures.length)msg('Todavía no hay partidos.');
+        if(params.get('partido')&&!schedule.fixtures.some(f=>f.id===params.get('partido')))msg('El partido compartido ya no figura en la agenda.');
+      }catch{msg('No se pudo actualizar. Seguís viendo la última agenda.')}
+    };
+    refresh();setInterval(refresh,120000);document.addEventListener('visibilitychange',refresh);
+  }
+}
+window.addEventListener('unhandledrejection',()=>msg('Hubo un problema. Reintentá en unos segundos.'));
+run().catch(()=>{msg('No se pudo abrir Fubol. Comprobá que el servidor local esté activo.');$('#again').hidden=false});
