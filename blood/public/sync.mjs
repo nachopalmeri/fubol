@@ -38,7 +38,15 @@ export async function aligner(bytes){
       return JSON.parse(decoder.decode(new Uint8Array(e.memory.buffer,out,size)));
     });
   }
-  return{levels,sync};
+  // data: [file size, 8 bytes LE][first 64 KiB][last 64 KiB]
+  function oshash(data){
+    return using(held=>{
+      const input=put(data,held),out=scratch(16,held);
+      if(e.fubol_oshash(input,data.length,out,16)!==16)throw Error('Huella inválida');
+      return decoder.decode(new Uint8Array(e.memory.buffer,out,16));
+    });
+  }
+  return{levels,sync,oshash};
 }
 // Turns another subtitle track into a speech signal, for track-to-track alignment.
 export function levelsFromCues(cues){

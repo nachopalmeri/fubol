@@ -205,6 +205,7 @@ priv fn handle(message: str) -> str {
         "seek" => std.text.show(std.num.clamp(req.x, 0, std.num.max(req.y, 0))),
         "stall" => verdict(req.x, req.y, req.z, req.ready),
         "cues" => std.json.encode(read_cues(req.text)),
+        "rank" => std.json.encode(rank(req.text, req.query)),
         "retime" => std.json.encode(retime(req.text, req.x, req.y, req.query)),
         "align" => align(req.text, req.query),
         "catalog" => std.json.encode(selected(req)),
@@ -319,7 +320,7 @@ priv fn player(item: Item, episode: i64) -> str {
 }
 
 priv fn subtitle_panel() -> str {
-    "<aside><h2>Subtítulos</h2><label>Idioma<select id='lang'><option value='es'>Español</option><option value='en'>Inglés</option><option value='dual'>Español e inglés</option><option value='off'>Sin subtítulos</option></select></label><label>Archivo local SRT, VTT o ASS<input type='file' id='subs' accept='.srt,.vtt,.ass,.ssa'></label><h3>Sincronización</h3><div class='shift'><button data-shift='-100' aria-label='Adelantar 100 ms'>−</button><output id='offset'>0 ms</output><button data-shift='100' aria-label='Retrasar 100 ms'>+</button></div><p>Un valor positivo retrasa el texto.</p><button id='autosync'>Sincronizar con el audio</button><button id='reset'>Restablecer</button><p role='status' id='sync'></p><details><summary>Diálogos</summary><div id='transcript'></div></details></aside>"
+    "<aside><h2>Subtítulos</h2><label>Idioma<select id='lang'><option value='es'>Español</option><option value='en'>Inglés</option><option value='dual'>Español e inglés</option><option value='off'>Sin subtítulos</option></select></label><label>Origen<select id='source'></select></label><label>Archivo local SRT, VTT o ASS<input type='file' id='subs' accept='.srt,.vtt,.ass,.ssa'></label><h3>Sincronización</h3><div class='shift'><button data-shift='-100' aria-label='Adelantar 100 ms'>−</button><output id='offset'>0 ms</output><button data-shift='100' aria-label='Retrasar 100 ms'>+</button></div><p>Un valor positivo retrasa el texto.</p><button id='autosync'>Sincronizar con el audio</button><button id='reset'>Restablecer</button><p role='status' id='sync'></p><details><summary>Diálogos</summary><div id='transcript'></div></details></aside>"
 }
 
 priv fn page(r: Request) -> str {
@@ -449,9 +450,15 @@ priv fn plain(text: str) -> str {
     let out: str = parts[0].clone()
     for i in 1..parts.len() {
         let rest = parts[i].split("}")
-        if rest.len() > 1 { out.push(std.text.join(rest.slice(1, rest.len()), "}")) }
+        if rest.len() > 1 {
+            // {\p1} starts a vector drawing: what follows is not text.
+            if !rest[0].contains("\\p1") { out.push(std.text.join(rest.slice(1, rest.len()), "}")) }
+        } else {
+            out.push("{")
+            out.push(parts[i])
+        }
     }
-    out
+    std.text.join(std.text.join(out.split("\\h"), " ").split("\\n"), "\n")
 }
 
 test "ass events are ordered and stripped" {

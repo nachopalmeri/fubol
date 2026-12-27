@@ -55,8 +55,24 @@ try{
   await page.click('.more.back');
   await page.waitForFunction(()=>document.querySelector('.shelf').scrollLeft<=4);
   await page.setViewportSize({width:1440,height:900});
-  const began=Date.now();
+  // Typing anywhere searches.
+  await page.goto(app.origin+'/');
+  await page.waitForSelector('.shelf article a');
+  await page.keyboard.type('deriva',{delay:40});
+  await page.waitForURL('**/buscar?q=deriva');
+  // The tracks inside the video are the default and need no correction.
   await page.goto(app.origin+'/movie/orbita');
+  await page.waitForFunction(()=>document.querySelector('#source')?.value==='embedded'&&document.querySelector('video').readyState>0);
+  await follows('es',[3,31,88]);
+  await page.selectOption('#lang','en');
+  await follows('en',[4,45]);
+  await page.locator('video').evaluate(()=>document.activeElement.blur());
+  await page.keyboard.press(']');
+  assert.equal(await page.locator('#offset').textContent(),'+100 ms');
+  await page.keyboard.press('[');
+  await page.selectOption('#lang','es');
+  const began=Date.now();
+  await page.selectOption('#source','library');
   await done('Español: sincronizado');
   report.firstSyncMs=Date.now()-began;
   await follows('es',[3,29,31,59,61,88]);
@@ -102,7 +118,7 @@ try{
   const posts=[];
   page.on('request',r=>{if(r.method()==='POST')posts.push(new URL(r.url()).pathname)});
   await page.goto(app.origin+'/movie/local');
-  await page.setInputFiles('#file',join(runtime,'talk.mp4'));
+  await page.setInputFiles('#file',join(runtime,'orbita.mp4'));
   await page.waitForFunction(()=>document.querySelector('video').readyState>0);
   const own=display(load('film-en').cues,'es',5);
   await page.setInputFiles('#subs',{name:'mio.vtt',mimeType:'text/vtt',buffer:Buffer.from(vtt(damage.late(own)))});

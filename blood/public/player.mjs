@@ -10,7 +10,7 @@ export async function mount(core,prefs,api,msg){
   const call=(op,fields)=>core(op,fields);
   let sources=[],copy=0,hls,version=0,failed=false,localURL,first=0,waiting=0,stalls=[],guard;
   let position=prefs['progress:'+key]?.position||0,last=0;
-  let offset=0,es=[],en=[],custom=null,cues=[],active='',raw={es:'',en:'',custom:''},aligned={},generation=0,language=localStorage.getItem('fubol-demo-language')||'es';
+  let offset=0,es=[],en=[],custom=null,cues=[],active='',raw={es:'',en:'',custom:''},aligned={},generation=0,available=[],used={},language=localStorage.getItem('fubol-demo-language')||'es';
   if(!['es','en','dual','off'].includes(language))language='es';
   const parse=text=>JSON.parse(call('cues',{text}));
   // One alignment per track; the manual shift is added on top of it.
@@ -19,7 +19,11 @@ export async function mount(core,prefs,api,msg){
     return a?JSON.parse(call('retime',{text:raw[track],x:a.num,y:a.den,query:JSON.stringify(a.segments)})):parse(raw[track]);
   };
   const shown=()=>custom?['custom']:language==='dual'?['es','en']:language==='off'?[]:[language];
-  const optOut=track=>'fubol-noauto:'+key+':'+track;
+  const optOut=track=>'fubol-noauto:'+key+':'+track+':'+(used[track]||'file');
+  const SOURCES={embedded:'Incluida en el video',provider:'Proveedor',library:'Biblioteca'};
+  // A manual shift belongs to the title, the language and where the track came from.
+  const origin=()=>(language==='dual'?['es','en']:[language==='en'?'en':'es']).map(l=>used[l]||'library').join('+');
+  const offsetKey=()=>'sync:'+key+':'+language+':'+origin();
   function paint(){
     const now=v.currentTime*1000-offset;
     const next=cues.filter(c=>c.start<=now&&c.end>now).map(c=>c.text).join('\n');
@@ -33,8 +37,8 @@ export async function mount(core,prefs,api,msg){
   function adjust(ms,save=true){
     offset=Number(call('offset',{x:Math.round(ms)}));$('#offset').textContent=(offset>0?'+':'')+offset+' ms';paint();
     if(save&&!own&&!custom){
-      const value={offsetMs:offset,lang:language,on:basis()};
-      prefs['sync:'+key+':'+language+':0']=value;
+      const value={offsetMs:offset,lang:language,on:basis(),source:origin()};
+      prefs[offsetKey()]=value;
       api('/api/subtitles/sync',{...base,...value}).catch(()=>msg('No se guardó el desfase.'));
     }
   }
@@ -43,7 +47,7 @@ export async function mount(core,prefs,api,msg){
     if(!custom){es=cuesFor('es');en=cuesFor('en')}
     cues=language==='off'?[]:custom?cuesFor('custom'):language==='dual'?[...es,...en].sort((a,b)=>a.start-b.start):language==='en'?en:es;
     active=null;
-    const saved=prefs['sync:'+key+':'+language+':0'];
+    const saved=prefs[offsetKey()];
     // A shift made on other timings would be wrong here, so it waits for them.
     adjust(!custom&&saved&&(saved.on||'')===basis()?saved.offsetMs:0,false);
     const transcript=$('#transcript');transcript.replaceChildren();
@@ -53,15 +57,39 @@ export async function mount(core,prefs,api,msg){
     }
     paint();
   }
-  async function tracks(){
-    if(!own){
-      const read=lang=>fetch('/api/subtitles/proxy?id='+id+'&episode='+(base.episode||1)+'&lang='+lang,{signal:AbortSignal.timeout(5000)}).then(r=>{if(!r.ok)throw Error();return r.text()}).catch(()=>'');
-      [raw.es,raw.en]=await Promise.all([read('es'),read('en')]);
-      if(!raw.es||!raw.en)$('#sync').textContent='Una pista no está disponible. Podés abrir un archivo local.';
-    }
+  const query=()=>'id='+id+'&episode='+(base.episode||1);
+  // Per language: the chosen source if it has it, else the best verified one.
+  async function load(chosen){
+    const run=++generation;
+    await Promise.all(['es','en'].map(async lang=>{
+      const found=available.filter(t=>t.lang===lang);
+      const pick=found.find(t=>t.source===chosen)??Object.keys(SOURCES).map(s=>found.find(t=>t.source===s&&t.verified)).find(Boolean);
+      const body=pick?await fetch('/api/subtitles/proxy?'+query()+'&lang='+lang+'&source='+pick.source,{signal:AbortSignal.timeout(30000)}).then(r=>r.ok?r.text():'').catch(()=>''):'';
+      if(run!==generation)return;
+      raw[lang]=body;used[lang]=pick?.source;delete aligned[lang];
+    }));
+    if(run!==generation)return;
+    if(!raw.es||!raw.en)$('#sync').textContent='Una pista no está disponible. Podés abrir un archivo local.';
     renderTrack();
-    if(!own&&!live)await autosync(false);
+    $('#source').value=used[language==='en'?'en':'es']??'';
+    if(!live)await autosync(false);
   }
+  async function tracks(){
+    if(own){renderTrack();return}
+    try{available=(await api('/api/subtitles/tracks?'+query(),undefined,'GET',60000)).tracks}catch{available=[]}
+    for(const source of Object.keys(SOURCES)){
+      const langs=available.filter(t=>t.source===source);
+      if(!langs.length)continue;
+      const option=document.createElement('option');option.value=source;
+      option.textContent=SOURCES[source]+(langs.every(t=>t.verified)?'':' (sin verificar)');
+      $('#source').append(option);
+    }
+    await load(localStorage.getItem('fubol-source:'+key));
+  }
+  $('#source').onchange=e=>{
+    localStorage.setItem('fubol-source:'+key,e.target.value);
+    custom=null;$('#sync').textContent='';load(e.target.value);
+  };
   // Audio of a file on this device, decoded and measured here. Nothing is uploaded.
   async function localSync(text){
     const file=$('#file')?.files[0];
@@ -69,7 +97,9 @@ export async function mount(core,prefs,api,msg){
     if(file.size>300*1024*1024)throw Error('size');
     const [{aligner},wasm]=await Promise.all([import('./sync.mjs'),fetch('/fubol.wasm').then(r=>r.arrayBuffer())]);
     const align=await aligner(wasm);
-    if($('video').duration>3*3600)throw Error('long');
+    // The duration is unknown until the metadata arrives.
+    if(v.readyState<1)await new Promise((ok,no)=>{v.addEventListener('loadedmetadata',ok,{once:true});setTimeout(()=>no(Error('metadata')),15000)});
+    if(v.duration>3*3600)throw Error('long');
     const audio=await new OfflineAudioContext(1,1,16000).decodeAudioData(await file.arrayBuffer());
     // All channels mixed: in surround files the dialogue is not in the first one.
     const channels=Array.from({length:audio.numberOfChannels},(_,n)=>audio.getChannelData(n)),pcm=new Int16Array(audio.length);
@@ -84,24 +114,33 @@ export async function mount(core,prefs,api,msg){
     const speed=a.num===a.den?'':', velocidad corregida';
     return a.segments.length>1?a.segments.length+' tramos corregidos'+speed:'corrección de '+s(a.segments[0].offset)+speed;
   };
+  // The last alignment of this exact text, for when it cannot be asked again:
+  // without it a saved manual shift would have nothing to sit on.
+  const kept=track=>'fubol-aligned:'+key+':'+track+':'+(used[track]||'file');
+  const stamp=text=>{let h=2166136261;for(let i=0;i<text.length;i++)h=Math.imul(h^text.charCodeAt(i),16777619);return h>>>0};
+  const recall=track=>{
+    try{const saved=JSON.parse(localStorage.getItem(kept(track)));return saved?.text===stamp(raw[track])?saved.answer:null}catch{return null}
+  };
   // Never replaces timing unless the aligner is confident about the whole track.
   async function autosync(asked){
     const wanted=shown(),run=++generation,lines=[];
     if(!wanted.length)return;
     for(const track of wanted){
       const name={es:'Español',en:'Inglés',custom:'Archivo'}[track];
-      if(!asked&&localStorage.getItem(optOut(track)))continue;
+      // Tracks that travel inside the file already match it.
+      if(!asked&&(localStorage.getItem(optOut(track))||used[track]==='embedded'))continue;
       if(!raw[track]){if(asked)lines.push(name+': sin pista.');continue}
       localStorage.removeItem(optOut(track));
       $('#sync').textContent='Escuchando el audio para sincronizar…';
       let answer;
       try{
-        answer=own?await localSync(raw[track]):await api('/api/subtitles/autosync',{...base,lang:track==='custom'?'es':track,...(track==='custom'?{text:raw.custom}:{})},'POST',60000);
-      }catch{answer={status:'error'}}
+        answer=own?await localSync(raw[track]):await api('/api/subtitles/autosync',{...base,...(track==='custom'?{lang:'es',text:raw.custom}:{lang:track,source:used[track]})},'POST',60000);
+      }catch{answer=recall(track)??{status:'error'}}
       if(run!==generation)return;
       if(answer.status==='ok'){
         const already=answer.num===answer.den&&answer.segments.length===1&&Math.abs(answer.segments[0].offset)<150;
         aligned[track]=already?undefined:answer;
+        localStorage.setItem(kept(track),JSON.stringify({text:stamp(raw[track]),answer}));
         renderTrack();if(asked)adjust(0);
         lines.push(name+(already?': ya estaba sincronizado.':': sincronizado con el audio ('+describe(answer)+').'));
       }else lines.push(name+': no pude sincronizar con seguridad, dejé los tiempos como estaban.');
@@ -111,6 +150,7 @@ export async function mount(core,prefs,api,msg){
   $('#lang').onchange=e=>{
     language=e.target.value;localStorage.setItem('fubol-demo-language',language);
     custom=null;generation++;$('#sync').textContent='';renderTrack();
+    $('#source').value=used[language==='en'?'en':'es']??'';
     if(!own&&!live)autosync(false);
   };
   $('#subs').onchange=async e=>{
@@ -223,6 +263,7 @@ export async function mount(core,prefs,api,msg){
     else if(['ArrowLeft','ArrowRight'].includes(e.key))seek(v.currentTime+(e.key==='ArrowLeft'?-5:5));
     else if(e.key==='m')$('#mute').click();
     else if(e.key==='f')$('#full').click();
+    else if(e.key==='['||e.key===']')document.querySelector('[data-shift="'+(e.key==='['?-100:100)+'"]')?.click();
     else return;
     e.preventDefault();
   });

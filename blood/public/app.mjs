@@ -38,6 +38,20 @@ function rows(){
     e.preventDefault();next.querySelector('a').focus();
   });
 }
+// Typing anywhere searches. Not on a player, where letters are controls.
+function typing(){
+  const box=document.querySelector('input[name=q]');
+  if(box){box.focus();box.setSelectionRange(box.value.length,box.value.length);return}
+  let typed='',pending;
+  document.addEventListener('keydown',event=>{
+    const char=event['key'];
+    if(char.length!==1||!/[\p{L}\p{N} ]/u.test(char)||event.ctrlKey||event.altKey||event.metaKey)return;
+    if(document.querySelector('video')||!document.querySelector('a[href="/buscar"]')||event.target.closest('input,select,textarea,button,summary'))return;
+    if(!typed&&char===' ')return;
+    event.preventDefault();typed+=char;clearTimeout(pending);
+    pending=setTimeout(()=>location.assign('/buscar?q='+encodeURIComponent(typed)),450);
+  });
+}
 async function run(){
   const [core,view]=await Promise.all([fetch('/fubol.wasm').then(r=>r.arrayBuffer()).then(connect),api('/api/view')]);
   const {prefs,ready,scope,role}=view;
@@ -49,6 +63,7 @@ async function run(){
   document.title=($('h1')?.textContent||$('h2')?.textContent||'Inicio')+' · Fubol';
   if($('video')){const {mount}=await import('./player.mjs');await mount(core,prefs,api,msg)}
   rows();
+  typing();
   document.querySelectorAll('[data-fav]').forEach(button=>button.onclick=async()=>{
     const id=button.dataset.fav;
     await api('/api/favorites',{id,saved:!saved.includes(id)});

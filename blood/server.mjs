@@ -7,6 +7,7 @@ import {readFileSync,existsSync,createReadStream,statSync,mkdirSync} from 'node:
 import {join,resolve} from 'node:path';
 import {connect} from './public/bridge.mjs';
 import {aligner} from './public/sync.mjs';
+import {embedded,fingerprint,providerBase,offers,download} from './subtitles.mjs';
 const MAX_QUEUE=4,MAX_STORED=40;
 const root=import.meta.dirname, pub=join(root,'public'), runtime=join(root,'.runtime');
 const opaque=()=>randomBytes(18).toString('base64url');
@@ -59,6 +60,17 @@ function alignWorker(wasm){
     close:()=>worker?.terminate(),
   };
 }
+// Decoding is the expensive step, so it has its own small queue.
+export function limited(max,waiting){
+  let running=0;const queue=[];
+  return async task=>{
+    if(running>=max){
+      if(queue.length>=waiting)throw Object.assign(Error('busy'),{status:429});
+      await new Promise(next=>queue.push(next));
+    }else running++;
+    try{return await task()}finally{const next=queue.shift();if(next)next();else running--}
+  };
+}
 export function shared(clock=Date.now){
   const cache=new Map(),pending=new Map();
   return async function load(key,ttl,fetcher){
@@ -95,7 +107,8 @@ function file(req,res,path){
   const stream=createReadStream(path,{start,end});
   res.on('close',()=>stream.destroy());stream.on('error',()=>res.destroy());stream.pipe(res);
 }
-export async function start({port=3001,memory=false,admin=false,hls,delay=15,fail=()=>false}={}){
+export async function start({port=3001,memory=false,admin=false,hls,delay=15,fail=()=>false,subtitleProvider=''}={}){
+  const providerUrl=providerBase(subtitleProvider);
   const wasm=readFileSync(join(pub,'fubol.wasm'));
   const [core,align]=await Promise.all([connect(wasm),aligner(wasm)]);
   const jobs=alignWorker(wasm);
@@ -104,7 +117,7 @@ export async function start({port=3001,memory=false,admin=false,hls,delay=15,fai
   db.exec('CREATE TABLE IF NOT EXISTS prefs (viewer TEXT, key TEXT, value TEXT, PRIMARY KEY(viewer,key))');
   const list=db.prepare('SELECT key,value FROM prefs WHERE viewer=? ORDER BY rowid DESC');
   const put=db.prepare('INSERT INTO prefs VALUES(?,?,?) ON CONFLICT(viewer,key) DO UPDATE SET value=excluded.value');
-  const sessions=new Map(),links=new Map(),cached=shared(),stats={catalog:0,scoreboard:0,qoe:0,decode:0};
+  const sessions=new Map(),links=new Map(),cached=shared(),stats={catalog:0,scoreboard:0,qoe:0,decode:0,provider:0},decoding=limited(2,4);
   let ready=true,grantAdmin=admin;
   const boot=Date.now();
   const provider=(key,ms,load,variant='')=>cached(key+':'+variant,ms,async()=>{
@@ -233,23 +246,62 @@ export async function start({port=3001,memory=false,admin=false,hls,delay=15,fai
         return list.at(-1).url.split('/').pop().replace(/\.\w+$/,'');
       };
       const language=value=>['es','en'].includes(value)?value:reject(400);
+      const video=name=>join(runtime,name==='film'?'orbita.mp4':name+'.mp4');
+      const digest=value=>createHash('sha256').update(value).digest('base64url').slice(0,22);
+      const edition=name=>{const {size,mtimeMs}=statSync(video(name));return digest(name+':'+size+':'+Math.round(mtimeMs))};
+      const loudnessOf=name=>cached('loud:'+edition(name),3600000,()=>decoding(()=>{stats.decode++;return loudness(video(name),align)}));
+      const inside=name=>cached('inside:'+edition(name),3600000,()=>embedded(video(name)));
+      // A provider's candidate is only trusted once the audio agrees with it.
+      const offered=(name,id,lang)=>cached('provider:'+edition(name)+':'+id+':'+lang,3600000,async()=>{
+        if(!providerUrl)return null;
+        try{
+          const {size}=statSync(video(name)),hash=await fingerprint(video(name),size,align.oshash);
+          if(!hash)return null;
+          stats.provider++;
+          const list=JSON.parse(core('rank',{text:await offers(providerUrl,{kind:item(id).kind==='series'?'series':'movie',id,hash,size}),query:lang}));
+          let unverified=null;
+          for(const address of list){
+            const track=await download(providerUrl,address);
+            const answer=await jobs.sync(await loudnessOf(name),track);
+            if(answer.status==='ok')return{text:track,verified:true};
+            // A silent video cannot confirm anything: offer it, never pick it.
+            if(answer.status==='no-speech')unverified??={text:track,verified:false};
+          }
+          return unverified;
+        }catch{return null}
+      });
+      const trackText=async(name,id,lang,source)=>{
+        if(source==='embedded')return(await inside(name))[lang]??reject(404);
+        if(source==='provider')return(await offered(name,id,lang))?.text??reject(404);
+        if(source!=='library')reject(400);
+        const path=join(runtime,name+'.'+lang+'.vtt');
+        return existsSync(path)?readFileSync(path,'utf8'):reject(404);
+      };
+      if(get&&p==='/api/subtitles/tracks'){
+        const id=q.get('id'),name=media(id,Number(q.get('episode')||1));
+        const own=await inside(name).catch(()=>({})),tracks=[];
+        for(const lang of ['es','en']){
+          if(own[lang])tracks.push({source:'embedded',lang,verified:true});
+          const found=await offered(name,id,lang);
+          if(found)tracks.push({source:'provider',lang,verified:found.verified});
+          if(existsSync(join(runtime,name+'.'+lang+'.vtt')))tracks.push({source:'library',lang,verified:true});
+        }
+        return json({tracks});
+      }
       if(get&&p==='/api/subtitles/proxy'){
-        const name=media(q.get('id'),Number(q.get('episode')||1)),lang=language(q.get('lang'));
-        return file(req,res,join(runtime,name+'.'+lang+'.vtt'));
+        const id=q.get('id'),name=media(id,Number(q.get('episode')||1));
+        const body=await trackText(name,id,language(q.get('lang')),q.get('source')||'library');
+        res.setHeader('Content-Type',mime.vtt);
+        return res.end(body);
       }
       if(p==='/api/subtitles/autosync'&&req.method==='POST'){
         const data=await input(req,262144),name=media(data.id,Number(data.episode||1));
-        const path=join(runtime,name==='film'?'talk.mp4':name+'.mp4');
-        let track=data.text;
-        if(track===undefined)track=readFileSync(join(runtime,name+'.'+language(data.lang)+'.vtt'),'utf8');
+        const track=data.text??await trackText(name,data.id,language(data.lang),data.source??'library');
         if(typeof track!=='string'||Buffer.byteLength(track)>196608)reject(400);
-        const {size,mtimeMs}=statSync(path);
-        const digest=value=>createHash('sha256').update(value).digest('base64url').slice(0,22);
-        const edition=digest(name+':'+size+':'+Math.round(mtimeMs)),key='align:'+edition+':'+digest(track);
+        const key='align:'+edition(name)+':'+digest(track);
         const stored=prefs()[key];
         if(stored)return json({...stored,cached:true});
-        const loud=await cached('loud:'+edition,3600000,async()=>{stats.decode++;return loudness(path,align)});
-        const answer=await jobs.sync(loud,track);
+        const answer=await jobs.sync(await loudnessOf(name),track);
         if(answer.status==='ok'){put.run(viewer,key,JSON.stringify(answer));trim.run(viewer,MAX_STORED)}
         return json({...answer,cached:false});
       }
@@ -262,7 +314,7 @@ export async function start({port=3001,memory=false,admin=false,hls,delay=15,fai
           res.setHeader('Content-Type',mime.m3u8);
           return res.end(core('playlist',{x:Math.floor((Date.now()-boot)/2000)}));
         }
-        return file(req,res,join(runtime,name==='film.mp4'?'talk.mp4':name));
+        return file(req,res,join(runtime,name==='film.mp4'?'orbita.mp4':name));
       }
       if(get&&p==='/api/progress')return json({items:Object.entries(prefs()).filter(([k,v])=>k.startsWith('progress:')&&v.position>0).map(([,v])=>v).sort((a,b)=>b.updatedAt-a.updatedAt)});
       if(req.method==='DELETE'&&p==='/api/progress'){
@@ -283,7 +335,9 @@ export async function start({port=3001,memory=false,admin=false,hls,delay=15,fai
         }else if(p==='/api/subtitles/sync'){
           if(!Number.isSafeInteger(data.offsetMs)||Math.abs(data.offsetMs)>600000||!['es','en','dual','off'].includes(data.lang))reject(400);
           if(data.on!==undefined&&(typeof data.on!=='string'||data.on.length>600))reject(400);
-          value={offsetMs:Number(core('offset',{x:data.offsetMs})),lang:data.lang,on:data.on||''};k='sync:'+key+':'+data.lang+':'+(data.copy===1?1:0);
+          const source=data.source??'library';
+          if(typeof source!=='string'||!/^(embedded|provider|library)(\+(embedded|provider|library))?$/.test(source))reject(400);
+          value={offsetMs:Number(core('offset',{x:data.offsetMs})),lang:data.lang,on:data.on||''};k='sync:'+key+':'+data.lang+':'+source;
         }else{if(typeof data.saved!=='boolean')reject(400);value=data.saved;k='fav:'+show.id}
         if(k.startsWith('progress:')&&!value.position)clear.run(viewer,k);
         else put.run(viewer,k,JSON.stringify(value));
@@ -301,6 +355,6 @@ export async function start({port=3001,memory=false,admin=false,hls,delay=15,fai
 }
 if(process.argv[1]&&resolve(process.argv[1])===import.meta.filename){
   const hls=process.env.FUBOL_DEMO_HLS||join(root,'../web/node_modules/hls.js/dist/hls.light.min.js');
-  const {origin}=await start({port:Number(process.env.FUBOL_DEMO_PORT||3001),admin:process.argv.includes('--admin-demo'),hls});
+  const {origin}=await start({port:Number(process.env.FUBOL_DEMO_PORT||3001),admin:process.argv.includes('--admin-demo'),hls,subtitleProvider:process.env.FUBOL_SUBS_PROVIDER});
   console.log('Fubol local · '+origin);
 }

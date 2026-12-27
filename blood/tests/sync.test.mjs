@@ -73,9 +73,14 @@ test('a silent video never moves subtitles, and titles do not share tracks',asyn
 test('manual offset survives a reload, per title and language',async()=>{
   await call('/api/subtitles/sync',{id:'orbita',episode:0,lang:'es',offsetMs:300});
   const {prefs}=(await call('/api/view')).body;
-  assert.equal(prefs['sync:orbita:0:es:0'].offsetMs,300);
-  assert.equal(prefs['sync:orbita:0:en:0'],undefined);
-  assert.equal(prefs['sync:deriva:0:es:0'],undefined);
+  assert.equal(prefs['sync:orbita:0:es:library'].offsetMs,300);
+  await call('/api/subtitles/sync',{id:'orbita',episode:0,lang:'es',offsetMs:-200,source:'embedded'});
+  const after=(await call('/api/view')).body.prefs;
+  assert.equal(after['sync:orbita:0:es:embedded'].offsetMs,-200);
+  assert.equal(after['sync:orbita:0:es:library'].offsetMs,300);
+  assert.equal(after['sync:orbita:0:en:library'],undefined);
+  assert.equal(after['sync:deriva:0:es:library'],undefined);
+  assert.equal((await call('/api/subtitles/sync',{id:'orbita',episode:0,lang:'es',offsetMs:1,source:'../x'})).status,400);
 });
 test('input limits and permissions',async()=>{
   assert.equal((await call('/api/subtitles/autosync',{id:'orbita',lang:'fr'})).status,400);

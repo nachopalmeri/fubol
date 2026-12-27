@@ -74,12 +74,15 @@ for(const kind of ["film","match","sea"])await make(kind);
 // Orbita gets six minutes of original spoken dialogue over its looping picture.
 prepare();
 const {pcm,cues}=load("film-en");
-if(!existsSync(dir+"talk.mp4")){
+writeFileSync(dir+"in.es.vtt",vtt(display(cues,"es",5)));
+writeFileSync(dir+"in.en.vtt",vtt(display(cues,"en",6)));
+if(!existsSync(dir+"orbita.mp4")){
   writeFileSync(dir+"talk.raw",pcm);
-  const args=["-nostdin","-loglevel","error","-stream_loop","-1","-i","film.mp4","-f","s16le","-ar","16000","-ac","1","-i","talk.raw","-t",String(pcm.length/32000),"-map","0:v","-map","1:a","-c:v","copy","-c:a","aac","-aac_coder","fast","-movflags","+faststart","talk.tmp.mp4"];
+  // The video carries its own ES and EN tracks, exactly timed.
+  const args=["-nostdin","-loglevel","error","-stream_loop","-1","-i","film.mp4","-f","s16le","-ar","16000","-ac","1","-i","talk.raw","-i","in.es.vtt","-i","in.en.vtt","-t",String(pcm.length/32000),"-map","0:v","-map","1:a","-map","2","-map","3","-c:v","copy","-c:a","aac","-aac_coder","fast","-c:s","mov_text","-metadata:s:s:0","language=spa","-metadata:s:s:1","language=eng","-movflags","+faststart","talk.tmp.mp4"];
   const p=spawn("ffmpeg",args,{cwd:dir,windowsHide:true,stdio:"inherit",timeout:120000});
   if((await once(p,"exit"))[0]!==0)throw Error("FFmpeg dialogue");
-  renameSync(dir+"talk.tmp.mp4",dir+"talk.mp4");rmSync(dir+"talk.raw");
+  renameSync(dir+"talk.tmp.mp4",dir+"orbita.mp4");rmSync(dir+"talk.raw");
 }
 // The served Orbita tracks are broken on purpose, so automatic sync has real work:
 // Spanish was "cut for another edition", English for another frame rate.
