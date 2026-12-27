@@ -221,10 +221,31 @@ export async function mount(core,prefs,api,msg){
     if(copy+1<sources.length){open(copy+1);return}
     state('No se pudo reproducir esta copia.');$('#retry').hidden=false;
   }
+  // Only offered when the stream really has more than one.
+  function choices(){
+    const fill=(select,list)=>{
+      if(!select)return;
+      select.hidden=list.length<2;
+      select.replaceChildren(...list.map(([value,text])=>new Option(text,value)));
+    };
+    const quality=$('#quality'),audio=$('#audio');
+    const levels=hls?.levels??[];
+    fill(quality,levels.length>1?[[-1,'Calidad automática'],...levels.map((l,i)=>[i,l.height+'p'])]:[]);
+    const tracks=hls?.audioTracks??[];
+    fill(audio,tracks.map((t,i)=>[i,{es:'Audio en español',en:'Audio en inglés'}[t.lang]??t.name]));
+    if(tracks.length<2)return;
+    const wanted=tracks.findIndex(t=>t.lang===localStorage.getItem('fubol-audio:'+key));
+    if(wanted>=0&&wanted!==hls.audioTrack)hls.audioTrack=wanted;
+    audio.value=String(wanted>=0?wanted:Math.max(0,hls.audioTrack));
+  }
+  const rate=()=>{const stored=Number(localStorage.getItem('fubol-speed'));return!live&&stored>=.75&&stored<=2?stored:1};
+  function speed(value){
+    v.playbackRate=v.defaultPlaybackRate=value;localStorage.setItem('fubol-speed',value);$('#speed').value=String(value);
+  }
   async function open(index){
     const n=++version;
     copy=index;failed=false;clearTimeout(guard);first=waiting=0;stalls=[];
-    hls?.destroy();hls=undefined;
+    hls?.destroy();hls=undefined;choices();
     v.onerror=null;v.pause();v.removeAttribute('src');v.load();
     const source=sources[index];
     if(!source)return fail(n);
@@ -236,13 +257,19 @@ export async function mount(core,prefs,api,msg){
       clearTimeout(guard);state(source.name+(live&&index===1?' · Video de respaldo, no es en vivo':''));
     };
     try{
-      if(source.kind==='hls'&&!v.canPlayType('application/vnd.apple.mpegurl')){
-        const Hls=await hlsLib();if(n!==version)return;
-        if(!Hls?.isSupported())return fail(n);
+      // hls.js even where the browser plays HLS itself: only it offers the
+      // quality and audio choices.
+      const native=source.kind==='hls'&&v.canPlayType('application/vnd.apple.mpegurl');
+      const Hls=source.kind==='hls'?await hlsLib().catch(()=>null):null;if(n!==version)return;
+      if(source.kind==='hls'&&Hls?.isSupported()){
         hls=new Hls({capLevelToPlayerSize:true,liveSyncDurationCount:2,maxLiveSyncPlaybackRate:1,maxBufferLength:16});
         hls.on(Hls.Events.ERROR,(_event,data)=>{if(data.fatal)fail(n)});
+        hls.on(Hls.Events.MANIFEST_PARSED,()=>choices());
+        hls.on(Hls.Events.AUDIO_TRACKS_UPDATED,()=>choices());
         hls.attachMedia(v);hls.loadSource(source.url);
-      }else v.src=source.url;
+      }else if(source.kind==='hls'&&!native)return fail(n);
+      else v.src=source.url;
+      v.playbackRate=v.defaultPlaybackRate=rate();
       if(live){v.muted=true;$('#mute').textContent='Activar sonido';v.play().catch(()=>{})}
     }catch{fail(n)}
   }
@@ -260,7 +287,22 @@ export async function mount(core,prefs,api,msg){
   };
   $('#retry').onclick=()=>own?open(0):boot();
   $('#play').onclick=()=>v.paused?v.play().catch(()=>state('Tocá Reintentar o elegí un video compatible.')):v.pause();
-  v.onclick=()=>$('#play').click();
+  // A tap plays or pauses; two taps on a side jump ten seconds.
+  let tap;
+  v.onclick=e=>{
+    if(e.pointerType!=='touch'||live)return $('#play').click();
+    const box=v.getBoundingClientRect(),at=(e.clientX-box.left)/box.width,side=at<.33?-1:at>.67?1:0;
+    const again=tap&&side&&tap.side===side;
+    if(tap)clearTimeout(tap.timer);
+    if(again){tap.timer=setTimeout(()=>tap=undefined,300);seek(v.currentTime+side*10);return}
+    tap={side,timer:setTimeout(()=>{tap=undefined;$('#play').click()},300)};
+  };
+  if(!live){$('#speed').value=String(rate());$('#speed').onchange=e=>speed(Number(e.target.value))}
+  if($('#quality'))$('#quality').onchange=e=>{if(hls)hls.nextLevel=Number(e.target.value)};
+  if($('#audio'))$('#audio').onchange=e=>{
+    if(!hls)return;
+    hls.audioTrack=Number(e.target.value);localStorage.setItem('fubol-audio:'+key,hls.audioTracks[hls.audioTrack]?.lang??'');
+  };
   $('#mute').onclick=()=>{v.muted=!v.muted;$('#mute').textContent=v.muted?'Activar sonido':'Silenciar'};
   $('#full').onclick=()=>document.fullscreenElement?document.exitFullscreen():$('#screen').requestFullscreen?.()??v.webkitEnterFullscreen?.();
   if(live){
@@ -307,6 +349,11 @@ export async function mount(core,prefs,api,msg){
     else if(e.key==='n'&&nextEpisode)location.assign(nextEpisode.href);
     else if(e.key==='x'&&upNext){clearTimeout(upNext);upNext=0;state('Te quedás en este capítulo.')}
     else if(e.key==='m')$('#mute').click();
+    else if(!live&&(e.key==='<'||e.key==='>')){
+      const steps=[.75,1,1.25,1.5,2],at=steps.indexOf(rate());
+      speed(steps[Math.min(steps.length-1,Math.max(0,at+(e.key==='<'?-1:1)))]);
+    }
+    else if(e.key==='a'&&$('#audio')&&!$('#audio').hidden){const a=$('#audio');a.selectedIndex=(a.selectedIndex+1)%a.options.length;a.onchange({target:a})}
     else if(e.key==='f')$('#full').click();
     else if(e.key==='['||e.key===']')document.querySelector('[data-shift="'+(e.key==='['?-100:100)+'"]')?.click();
     else return;

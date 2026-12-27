@@ -9,6 +9,7 @@ import {join,resolve} from 'node:path';
 import {connect} from './public/bridge.mjs';
 import {aligner} from './public/sync.mjs';
 import {listener,wslRecognizer} from './listen.mjs';
+import {decide} from './decide.mjs';
 import {embedded,fingerprint,providerBase,offers,download} from './subtitles.mjs';
 const MAX_QUEUE=4,MAX_STORED=40;
 const root=import.meta.dirname, pub=join(root,'public'), runtime=join(root,'.runtime');
@@ -348,23 +349,19 @@ export async function start({port=3001,memory=false,admin=false,hls,delay=15,fai
         const key='align:'+edition(name)+':'+digest(track);
         const stored=prefs()[key];
         if(stored)return json({...stored,cached:true});
-        let answer=await cached('verdict:'+key,3600000,async()=>jobs.sync(await loudnessOf(name),track));
-        // The audio alone was not sure: compare with what a recognizer hears.
-        if(answer.status==='low-confidence'&&ears&&['es','en'].includes(data.lang)){
-          const found=ears.heard(video(name),edition(name),data.lang);
-          if(!found)return json({status:'listening'});
-          if(found.text){
-            const second=await jobs.sync(await loudnessOf(name),track,found.text);
-            if(second.status==='ok')answer={...second,by:'words'};
-          }
-        }
+        const answer=await decide({
+          track,lang:data.lang,
+          sync:async(text,heard)=>heard?jobs.sync(await loudnessOf(name),text,heard):cached('verdict:'+key,3600000,async()=>jobs.sync(await loudnessOf(name),text)),
+          listen:ears&&(lang=>ears.heard(video(name),edition(name),lang)),
+        });
+        if(answer.status==='listening')return json(answer);
         if(answer.status==='ok'){put.run(viewer,key,JSON.stringify(answer));trim.run(viewer,MAX_STORED)}
         return json({...answer,cached:false});
       }
       if(get&&p.startsWith('/media/')){
         const name=p.slice(7),mine=own.get(name.replace(/\.mp4$/,''));
         if(mine){allow('movie');return file(req,res,mine.path)}
-        if(!/^(match\.m3u8|match\.mp4|part(?:[0-9]|1[01])\.ts|film\.mp4|sea\.mp4)$/.test(name))reject(404);
+        if(!/^(match\.m3u8|match\.mp4|part(?:[0-9]|1[01])\.ts|multi(?:-(?:360p|180p|es|en))?\.m3u8|multi-(?:360p|180p|es|en)-?\d{1,2}\.ts|film\.mp4|sea\.mp4)$/.test(name))reject(404);
         const match=name.startsWith('match')||name.startsWith('part');
         allow(match?'live':'movie');if(match&&!ready)reject(404);
         if(name==='match.m3u8'){

@@ -338,7 +338,7 @@ priv fn player(item: Item, episode: i64) -> str {
     let controls = if item.kind == "live" {
         "<button id='edge'>Ir al vivo</button><button id='switch'>Cambiar copia</button>"
     } else {
-        "<button data-jump='-10'>−10 s</button><button data-jump='10'>+10 s</button>"
+        "<button data-jump='-10'>−10 s</button><button data-jump='10'>+10 s</button><select id='speed' aria-label='Velocidad'><option value='0.75'>0,75×</option><option value='1'>1×</option><option value='1.25'>1,25×</option><option value='1.5'>1,5×</option><option value='2'>2×</option></select><select id='quality' aria-label='Calidad' hidden></select><select id='audio' aria-label='Pista de audio' hidden></select>"
     }
     "<div class='watch' data-id='${item.id}' data-type='${item.kind}' data-episode='$episode'><a href='$back'>← Volver</a><h1>$title</h1><div class='stage'><div><div id='screen'><video playsinline preload='metadata' poster='/art/${item.media}.jpg' aria-label='$title'></video><div id='captions'></div></div><div class='transport'><button id='play'>Reproducir</button>$controls<button id='mute'>Silenciar</button><button id='pip'>Ventana flotante</button><button id='full'>Pantalla completa</button></div><div class='rail'><input aria-label='Posición' id='time' type='range' min='0' max='24' step='0.1' value='0'><output id='clock'>0:00</output></div><p id='state' role='status'>Preparando video…</p><button id='retry' hidden>Reintentar</button>$link</div>${subtitle_panel()}</div></div>"
 }
@@ -419,6 +419,13 @@ priv fn sources(id: str, episode: i64, library: [Shelved]) -> Vec<Source> {
         return [
             Source { url: "/media/match.m3u8", kind: "hls", name: "Cancha · HLS" },
             Source { url: "/media/match.mp4", kind: "mp4", name: "Respaldo · Grabación" },
+        ]
+    }
+    // Two sizes and two voices of the same clip, with a plain file behind it.
+    if id == "deriva" {
+        return [
+            Source { url: "/media/multi.m3u8", kind: "hls", name: "Varias calidades y audios" },
+            Source { url: "/media/sea.mp4", kind: "mp4", name: "Copia local" },
         ]
     }
     for item in catalog(library) {

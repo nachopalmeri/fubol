@@ -14,7 +14,7 @@ hf=https://huggingface.co/datasets/google/fleurs/resolve/main/data
 for l in en_us es_419; do
   get "$hf/$l/test.tsv" "$dir/fleurs/$l/test.tsv"
   get "$hf/$l/audio/test.tar.gz" "$dir/fleurs/$l/test.tar.gz"
-  [ -d "$dir/fleurs/$l/test" ] || tar -xzf "$dir/fleurs/$l/test.tar.gz" -C "$dir/fleurs/$l"
+  [ -d "$dir/fleurs/$l/test" ] || tar --force-local -xzf "$dir/fleurs/$l/test.tar.gz" -C "$dir/fleurs/$l"
 done
 [ -d "$dir/ami/words" ] || python -I -c 'import sys,zipfile; z=zipfile.ZipFile(sys.argv[1]); z.extractall(sys.argv[2], [n for n in z.namelist() if n.startswith("words/")])' "$dir/ami/annotations.zip" "$dir/ami"
 (cd "$dir" && sha256sum ami/*.wav ami/annotations.zip fleurs/*/test.tar.gz fleurs/*/test.tsv > notes/SHA256SUMS)

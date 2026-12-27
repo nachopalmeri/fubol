@@ -71,8 +71,16 @@ async function make(kind){
   }
 }
 for(const kind of ["film","match","sea"])await make(kind);
-// Orbita gets six minutes of original spoken dialogue over its looping picture.
+// A multivariant stream of the sea clip: two sizes, a Spanish and an English voice.
 prepare();
+if(!existsSync(dir+"multi.m3u8")){
+  const voices=["es","en"].map(lang=>{const path=dir+"voice-"+lang+".raw";writeFileSync(path,load("film-"+lang).pcm.subarray(0,24*32000));return path});
+  const args=["-nostdin","-loglevel","error","-i","sea.mp4",...voices.flatMap(v=>["-f","s16le","-ar","16000","-ac","1","-i",v]),"-filter_complex","[0:v]split[big][b];[b]scale=320:180[small]","-map","[big]","-map","[small]","-map","1:a","-map","2:a","-c:v","libx264","-threads","2","-preset","veryfast","-pix_fmt","yuv420p","-g","40","-keyint_min","40","-sc_threshold","0","-c:a","aac","-aac_coder","fast","-t","24","-f","hls","-hls_time","2","-hls_playlist_type","vod","-var_stream_map","v:0,agroup:aud,name:360p v:1,agroup:aud,name:180p a:0,agroup:aud,language:es,name:es,default:yes a:1,agroup:aud,language:en,name:en","-master_pl_name","multi.m3u8","-hls_segment_filename","multi-%v-%d.ts","multi-%v.m3u8"];
+  const p=spawn("ffmpeg",args,{cwd:dir,windowsHide:true,stdio:"inherit",timeout:120000});
+  if((await once(p,"exit"))[0]!==0)throw Error("FFmpeg multivariant");
+  for(const v of voices)rmSync(v);
+}
+// Orbita gets six minutes of original spoken dialogue over its looping picture.
 const {pcm,cues}=load("film-en");
 writeFileSync(dir+"in.es.vtt",vtt(display(cues,"es",5)));
 writeFileSync(dir+"in.en.vtt",vtt(display(cues,"en",6)));

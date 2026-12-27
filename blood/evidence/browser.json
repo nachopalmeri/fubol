@@ -1,7 +1,7 @@
 {
- "firstSyncMs": 429,
- "localSyncMs": 500,
+ "firstSyncMs": 614,
+ "localSyncMs": 643,
  "overflowAt390": 0,
  "result": "pass",
- "decodes": 1
+ "decodes": 3
 }
