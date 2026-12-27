@@ -12,10 +12,10 @@ import {
   formatKickoffTime,
   getFixtures,
   liveFixtures,
-  matchFixtureChannels,
+  createFixtureMatcher,
   mergeChannelFixtures,
   todaysFixtures,
-  type Fixture,
+  type FixtureMatch,
 } from "@/lib/live/fixtures";
 import { getAllChannels } from "@/lib/live/sources";
 import { getHomeRows } from "@/lib/vod/service";
@@ -28,11 +28,8 @@ import { IconArrowRight, IconFilm, IconPlay, IconSettings } from "@/components/i
 export const dynamic = "force-dynamic";
 
 type HomeRows = Awaited<ReturnType<typeof getHomeRows>>;
-type Channels = Awaited<ReturnType<typeof getAllChannels>>;
 interface Agenda {
-  fixtures: Fixture[];
-  channels: Channels;
-  today: Fixture[];
+  today: FixtureMatch[];
   failed: boolean;
 }
 type Session = Awaited<ReturnType<typeof requirePageSession>>;
@@ -92,7 +89,7 @@ export default async function HomePage() {
   );
 }
 
-const EMPTY_AGENDA: Agenda = { fixtures: [], channels: [], today: [], failed: false };
+const EMPTY_AGENDA: Agenda = { today: [], failed: false };
 
 async function loadAgenda(): Promise<Agenda> {
   const [fixturesResult, channelsResult] = await Promise.allSettled([
@@ -110,7 +107,7 @@ async function loadAgenda(): Promise<Agenda> {
   const today = [...liveFixtures(fixtures), ...todaysFixtures(fixtures)]
     .filter((fixture, index, list) => list.findIndex((item) => item.id === fixture.id) === index)
     .slice(0, 5);
-  return { fixtures, channels, today, failed };
+  return { today: today.length ? today.map(createFixtureMatcher(channels)) : [], failed };
 }
 
 function heroFrom(rows: HomeRows) {
@@ -142,13 +139,12 @@ async function TodaySide({ scope, agenda, canLive }: { scope: string; agenda: Pr
     .slice(0, 4);
   // A match is listed only when a configured channel carries it: the row is a
   // door into the player, not a schedule (the agenda lives further down).
-  const { today, channels } = canLive ? await agenda : EMPTY_AGENDA;
+  const { today } = canLive ? await agenda : EMPTY_AGENDA;
   // Finished matches stay in the agenda as results; here they would read as
   // "empieza" for a match that is over. Live ones first.
   const live = today
-    .filter((fixture) => ["live", "scheduled"].includes(currentStatus(fixture)))
-    .sort((a, b) => Number(currentStatus(b) === "live") - Number(currentStatus(a) === "live") || a.kickoff - b.kickoff)
-    .map((fixture) => matchFixtureChannels(fixture, channels))
+    .filter(({ fixture }) => ["live", "scheduled"].includes(currentStatus(fixture)))
+    .sort(({ fixture: a }, { fixture: b }) => Number(currentStatus(b) === "live") - Number(currentStatus(a) === "live") || a.kickoff - b.kickoff)
     .filter((match) => match.channels.length > 0)
     .slice(0, 2);
   if (resume.length === 0 && live.length === 0) return null;
@@ -250,16 +246,15 @@ async function Catalogue({ rows, session, canVod }: { rows: Promise<HomeRows>; s
 }
 
 async function AgendaSection({ agenda }: { agenda: Promise<Agenda> }) {
-  const { today, channels, failed: agendaFailed } = await agenda;
+  const { today, failed: agendaFailed } = await agenda;
   return (
     <section className="section agenda-section" aria-labelledby="agenda-title">
       <div className="section-head">
         <div><h2 id="agenda-title">Fútbol próximo</h2><p>Partidos programados. Si el calendario no informa el canal, se sugiere una señal argentina y se marca como probable.</p></div>
         <Link href="/live" className="section-link">Ver agenda <IconArrowRight size={15} /></Link>
       </div>
-      {today.length ? <div className="fixture-grid">{today.map((fixture) => {
-        const match = matchFixtureChannels(fixture, channels);
-        return <FixtureCard key={fixture.id} match={match} />;
+      {today.length ? <div className="fixture-grid">{today.map((match) => {
+        return <FixtureCard key={match.fixture.id} match={match} />;
       })}</div> : agendaFailed ? <p className="agenda-empty agenda-error">No pudimos cargar la agenda: el proveedor de calendario no respondió. Los canales siguen disponibles en <Link className="text-link" href="/live">En vivo</Link>.</p> : <p className="agenda-empty">No hay partidos próximos en la agenda.</p>}
     </section>
   );

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  createFixtureMatcher,
   dateKeyInTz,
   formatKickoff,
   matchFixtureChannels,
@@ -57,6 +58,19 @@ function fixture(overrides: Partial<Fixture> = {}): Fixture {
     ...overrides,
   };
 }
+
+describe("agenda matching", () => {
+  it("keeps the two opponents, station scores and catalog refreshes separate", () => {
+    const event = channel("(HD) : Bologna vs Como");
+    const station = channel("ESPN Premium");
+    const match = createFixtureMatcher([event, station]);
+    const game = fixture({ home: "Como", away: "Bolonia" });
+    expect(match(game)).toMatchObject({ channels: [event, station], score: 90 });
+    expect(match(fixture({ home: "Como" }))).toMatchObject({ channels: [station], score: 55 });
+    expect(createFixtureMatcher([station])(game).channels).toEqual([station]);
+    expect(match(game).channels).toEqual([event, station]);
+  });
+});
 
 describe("date helpers", () => {
   it("builds date keys in the configured timezone", () => {
