@@ -54,7 +54,7 @@ test('a cut the words confirm is applied, one they do not is only proposed',asyn
   const answer=await until('/api/subtitles/autosync',{id:'orbita',lang:'es',text:track});
   assert.equal(answer.status,'ok',JSON.stringify(answer));
   assert.ok(Math.max(...retime(track,answer).map((c,i)=>Math.abs(c.start-spoken[i].start)))<=900);
-  const other=await until('/api/subtitles/autosync',{id:'orbita',lang:'es',text:cut((c,i)=>'otras palabras '+(i*101))});
+  const other=await until('/api/subtitles/autosync',{id:'orbita',lang:'es',text:cut((c,i)=>'que no es de la otra escena '+(i*101))});
   assert.equal(other.status,'unconfirmed',JSON.stringify(other));
 });
 test('words that were never said do not move anything',async()=>{

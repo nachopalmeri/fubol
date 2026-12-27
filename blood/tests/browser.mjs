@@ -25,6 +25,9 @@ const at=async ms=>{
 };
 // Checks captions around reference times: shown just after the line starts, not before it.
 async function follows(lang,lines,shift=0){
+  // The saved position is restored when the metadata arrives: seek after that.
+  await page.waitForFunction(()=>{const v=document.querySelector('video');return v.readyState>=2&&!v.seeking});
+  await page.waitForTimeout(100);
   for(const i of lines){
     const cue=truth[lang][i],previous=truth[lang][i-1];
     assert.equal(await at(cue.start+shift+150),cue.text,lang+' line '+i+' missing');
@@ -119,8 +122,12 @@ try{
   await page.waitForFunction(()=>document.querySelector('video')?.readyState>0);
   await page.waitForTimeout(1500);
   assert.notEqual(await at(truth.es[70].start+150),truth.es[70].text,'reset must be remembered');
+  // Reset forgets the accepted cut: it is only proposed again.
   await page.click('#autosync');
-  await done('Español: sincronizado');
+  await done('No lo pude confirmar');
+  assert.notEqual(await at(truth.es[70].start+150),truth.es[70].text,'reset must forget the accepted cut');
+  await page.click('#propose');
+  await done('Corrección aplicada');
   await follows('es',[70]);
   await page.screenshot({path:join(shots,'sync-1440.png')});
   // A file from another film is loaded and must be left alone.

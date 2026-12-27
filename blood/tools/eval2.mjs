@@ -153,7 +153,7 @@ function summary(list){
     proposed:proposed.length,proposedOver500:proposed.filter(r=>!(r.proposalP95<=500)).length,
     over500:good.filter(r=>r.falseAccept).length,over2s:good.filter(r=>r.severe).length,
     medianP95:pct(errors,.5)??'-',worstP95:pct(errors,1)??'-',
-    wrong:wrong.length,wrongApplied:wrong.filter(r=>r.applied).length};
+    wrong:wrong.length,wrongApplied:wrong.filter(r=>r.applied).length,wrongProposed:wrong.filter(r=>r.status==='unconfirmed').length};
 }
 const grouped=(list,key)=>Object.fromEntries(Object.entries(Object.groupBy(list,key)).map(([k,v])=>[k,summary(v)]));
 const report={

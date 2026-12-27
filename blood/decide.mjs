@@ -7,7 +7,7 @@
 // claims the video was cut is not: loudness alone has placed whole runs of
 // lines many seconds off while passing its gates. It needs the words to agree,
 // or else the viewer to ask for it ('unconfirmed' carries it as a proposal).
-const same=(a,b)=>a.length===b.length&&a.filter((v,i)=>Math.abs(v-b[i])<=1000).length*20>=a.length*19;
+const same=(a,b)=>a.length===b.length&&a.every((v,i)=>Math.abs(v-b[i])<=1000);
 
 export async function decide({track,lang,sync,listen,starts}){
   const answer=await sync(track);

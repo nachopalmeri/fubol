@@ -61,7 +61,7 @@ export async function mount(core,prefs,api,msg){
   // Per language: the chosen source if it has it, else the best verified one.
   async function load(chosen){
     const run=++loading;
-    generation++;
+    generation++;discard();
     await Promise.all(['es','en'].map(async lang=>{
       const found=available.filter(t=>t.lang===lang);
       const pick=found.find(t=>t.source===chosen)??Object.keys(SOURCES).map(s=>found.find(t=>t.source===s&&t.verified)).find(Boolean);
@@ -138,16 +138,25 @@ export async function mount(core,prefs,api,msg){
   // without it a saved manual shift would have nothing to sit on.
   const kept=track=>'fubol-aligned:'+key+':'+track+':'+(used[track]||'file');
   const stamp=text=>{let h=2166136261;for(let i=0;i<text.length;i++)h=Math.imul(h^text.charCodeAt(i),16777619);return h>>>0};
-  const recall=track=>{
-    try{const saved=JSON.parse(localStorage.getItem(kept(track)));return saved?.text===stamp(raw[track])?saved.answer:null}catch{return null}
+  const read=(name,track)=>{
+    try{const saved=JSON.parse(localStorage.getItem(name));return saved?.text===stamp(raw[track])?saved.answer:null}catch{return null}
   };
+  // Without the server there is no one to check a cut, so only a plain shift is
+  // brought back; a file of another video on this device never is.
+  const recall=track=>{
+    const answer=own?null:read(kept(track),track);
+    return answer?.segments.length===1?answer:null;
+  };
+  // Cuts the viewer asked for, kept apart from what the aligner applied itself.
+  const accepted=track=>'fubol-accepted:'+key+':'+track+':'+(used[track]||'file')+(own?':'+$('#file')?.files[0]?.name+':'+$('#file')?.files[0]?.size:'');
+  const shape=a=>JSON.stringify([a.num,a.den,a.segments]);
   // Corrections the aligner would not apply by itself; the viewer may try them.
   const proposals=new Map();
   const discard=()=>{proposals.clear();$('#propose').hidden=true};
   $('#propose').onclick=()=>{
     for(const [track,answer] of proposals){
       aligned[track]=answer;
-      localStorage.setItem(kept(track),JSON.stringify({text:stamp(raw[track]),answer}));
+      localStorage.setItem(accepted(track),JSON.stringify({text:stamp(raw[track]),answer}));
     }
     discard();renderTrack();adjust(0);
     $('#sync').textContent='Corrección aplicada sin confirmar. Si quedó peor, tocá Restablecer.';
@@ -176,8 +185,8 @@ export async function mount(core,prefs,api,msg){
       if(run!==generation)return;
       // A proposal the viewer already accepted for this exact text stays accepted.
       if(answer.status==='unconfirmed'){
-        const chosen=recall(track);
-        if(chosen&&JSON.stringify(chosen.segments)===JSON.stringify(answer.proposal.segments))answer=chosen;
+        const chosen=read(accepted(track),track);
+        if(chosen&&shape(chosen)===shape(answer.proposal))answer={...chosen,status:'ok'};
       }
       if(answer.status==='ok'){
         const already=answer.num===answer.den&&answer.segments.length===1&&Math.abs(answer.segments[0].offset)<150;
@@ -209,7 +218,7 @@ export async function mount(core,prefs,api,msg){
       try{text=new TextDecoder(wide||'utf-8',{fatal:true}).decode(bytes)}catch{text=new TextDecoder('windows-1252').decode(bytes)}
       if(new TextEncoder().encode(text).length>196608)throw Error();
       const parsed=parse(text);if(!parsed.length)throw Error();
-      custom=parsed;raw.custom=text;delete aligned.custom;generation++;language='es';renderTrack();
+      custom=parsed;raw.custom=text;delete aligned.custom;generation++;discard();language='es';renderTrack();
       $('#sync').textContent=own?'Usando tu archivo. Nada sale de este dispositivo.':'Usando tu archivo. Si lo sincronizás, el texto se envía a tu servidor local.';
     }catch{$('#sync').textContent='No pudimos leer los subtítulos. Usá SRT o VTT de hasta 192 KiB.'}
   };
@@ -221,7 +230,10 @@ export async function mount(core,prefs,api,msg){
   });
   $('#reset').onclick=()=>{
     generation++;discard();
-    for(const track of shown()){delete aligned[track];localStorage.setItem(optOut(track),'1')}
+    for(const track of shown()){
+      delete aligned[track];localStorage.setItem(optOut(track),'1');
+      localStorage.removeItem(accepted(track));localStorage.removeItem(kept(track));
+    }
     renderTrack();adjust(0);$('#sync').textContent='Volviste a los tiempos originales del archivo.';
   };
   $('#autosync').onclick=()=>autosync(true);
@@ -253,7 +265,12 @@ export async function mount(core,prefs,api,msg){
     };
     const quality=$('#quality'),audio=$('#audio');
     const levels=hls?.levels??[];
-    fill(quality,levels.length>1?[[-1,'Calidad automática'],...levels.map((l,i)=>[i,l.height+'p'])]:[]);
+    // Two bitrates of one size, or a stream that names no size, show the bitrate.
+    const size=l=>l.height?l.height+'p':Math.round(l.bitrate/1000)+' kb/s';
+    const label=l=>levels.filter(other=>size(other)===size(l)).length>1?size(l)+' · '+Math.round(l.bitrate/1000)+' kb/s':size(l);
+    const chosen=quality?.value;
+    fill(quality,levels.length>1?[[-1,'Calidad automática'],...levels.map((l,i)=>[i,label(l)])]:[]);
+    if(chosen&&[...quality?.options??[]].some(o=>o.value===chosen))quality.value=chosen;
     const tracks=hls?.audioTracks??[];
     fill(audio,tracks.map((t,i)=>[i,{es:'Audio en español',en:'Audio en inglés'}[t.lang]??t.name]));
     if(tracks.length<2)return;
@@ -311,9 +328,10 @@ export async function mount(core,prefs,api,msg){
   $('#retry').onclick=()=>own?open(0):boot();
   $('#play').onclick=()=>v.paused?v.play().catch(()=>state('Tocá Reintentar o elegí un video compatible.')):v.pause();
   // A tap plays or pauses; two taps on a side jump ten seconds.
-  let tap;
+  let tap,finger;
+  v.onpointerdown=e=>finger=e.pointerType;
   v.onclick=e=>{
-    if(e.pointerType!=='touch'||live)return $('#play').click();
+    if((e.pointerType||finger)!=='touch'||live)return $('#play').click();
     const box=v.getBoundingClientRect(),at=(e.clientX-box.left)/box.width,side=at<.33?-1:at>.67?1:0;
     const again=tap&&side&&tap.side===side;
     if(tap)clearTimeout(tap.timer);

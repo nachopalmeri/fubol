@@ -8,7 +8,7 @@ import {readFileSync,existsSync,createReadStream,statSync,mkdirSync,readdirSync}
 import {join,resolve} from 'node:path';
 import {connect} from './public/bridge.mjs';
 import {aligner} from './public/sync.mjs';
-import {listener,wslRecognizer} from './listen.mjs';
+import {listener,wslRecognizer,spanish} from './listen.mjs';
 import {decide} from './decide.mjs';
 import {embedded,fingerprint,providerBase,offers,download} from './subtitles.mjs';
 const MAX_QUEUE=4,MAX_STORED=40;
@@ -346,11 +346,12 @@ export async function start({port=3001,memory=false,admin=false,hls,delay=15,fai
         const data=await input(req,262144),name=media(data.id,Number(data.episode||1));
         const track=data.text??await trackText(name,data.id,language(data.lang),data.source??'library');
         if(typeof track!=='string'||Buffer.byteLength(track)>196608)reject(400);
-        const key='align:'+edition(name)+':'+digest(track);
+        const key='align:v2:'+edition(name)+':'+digest(track);
         const stored=prefs()[key];
         if(stored)return json({...stored,cached:true});
         const answer=await decide({
-          track,lang:data.lang,
+          // A loaded file says nothing about its language: look at its words.
+          track,lang:data.text===undefined?data.lang:spanish(track)?'es':'en',
           sync:async(text,heard)=>heard?jobs.sync(await loudnessOf(name),text,heard):cached('verdict:'+key,3600000,async()=>jobs.sync(await loudnessOf(name),text)),
           listen:ears&&(lang=>ears.heard(video(name),edition(name),lang)),
           starts:(text,a)=>JSON.parse(core('retime',{text,x:a.num,y:a.den,query:JSON.stringify(a.segments)})).map(c=>c.start),
